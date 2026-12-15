@@ -1,5 +1,6 @@
 """Run the local web client with real Devbox/Pi, replacing only inference."""
 
+import argparse
 import json
 import select
 import subprocess
@@ -14,7 +15,7 @@ HERE = Path(__file__).parent
 
 
 @contextmanager
-def scratch_pi():
+def scratch_pi(*, retain_files=False):
     """Own exactly one scratch instance. No host profile, published template or shared auth."""
     info = subprocess.check_output(
         [
@@ -24,6 +25,7 @@ def scratch_pi():
             "--acp",
             "--json",
             "--no-project",
+            *(["--retain-files"] if retain_files else []),
             "--private-config",
             str(HERE / "pi-config"),
         ]
@@ -62,5 +64,7 @@ def scratch_pi():
 
 
 if __name__ == "__main__":
-    with scratch_pi() as box:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--retain-files", action="store_true", help="Keep Inbox and Outbox after removal")
+    with scratch_pi(retain_files=parser.parse_args().retain_files) as box:
         serve(box, 8092, "http://127.0.0.1:8092/", "http://127.0.0.1:8092")

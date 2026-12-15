@@ -3,11 +3,8 @@
 import asyncio
 import json
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from . import guest_files
-
-GUEST_HELPER = Path(guest_files.__file__).read_text()
 
 
 async def capture(*command: str, data: bytes = b"", limit: int = 4096) -> bytes:
@@ -70,31 +67,15 @@ class Devbox:
         return path
 
     async def files(self, action: str, name: str = "", data: bytes = b""):
-        # The general devbox get CLI deliberately permits absolute paths and globs.
-        # Keep this narrower interface flat and avoid unpacking archives on the host.
-        result = await capture(
-            "devbox",
-            "exec",
-            self.instance,
-            "python3",
-            "-I",
-            "-c",
-            GUEST_HELPER,
-            action,
-            name,
-            data=data,
-            limit=guest_files.MAX_BYTES if action == "get" else 1024 * 1024,
-        )
-        if action != "list":
-            return result
-        listing = json.loads(result)
-        for key in ("inbox", "outbox"):
-            if not isinstance(listing.get(key), list) or not all(
-                isinstance(item, dict)
-                and isinstance(item.get("name"), str)
-                and guest_files.valid(item["name"])
-                and isinstance(item.get("size"), int)
-                for item in listing[key]
-            ):
-                raise ValueError("Invalid guest listing")
-        return listing
+        # Always address the live instance. Saved-state recovery is operator-only.
+        command = ("devbox", "files", self.instance)
+        if action == "list":
+            return guest_files.listing(await capture(*command, limit=guest_files.MAX_LISTING))
+        if not guest_files.valid(name):
+            raise ValueError("Invalid filename")
+        # Bind even option-looking filenames to a single literal argument.
+        if action == "get":
+            return await capture(*command, f"--get={name}", limit=guest_files.MAX_BYTES)
+        if action == "put" and len(data) <= guest_files.MAX_BYTES:
+            return await capture(*command, f"--put={name}", data=data, limit=0)
+        raise ValueError("Invalid file operation or size")

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import os
 import secrets
 from contextlib import nullcontext
@@ -10,6 +11,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from playwright.async_api import async_playwright, expect
 
+from agentpass.devbox import capture
 from agentpass.links import invitation
 from agentpass.server import STATIC, application
 from agentpass.session import Session
@@ -133,6 +135,16 @@ async def main(box):
             assert not errors, errors
             await browser.close()
             print("Cross-origin start, Markdown, files, reload and cancellation passed.")
+            return content
+
+
+async def verify_retention(instance, report):
+    command = ("devbox", "files", instance, "--saved")
+    listing = json.loads(await capture(*command))
+    assert listing["inbox"] == [{"name": "note.txt", "size": 3}]
+    assert listing["outbox"] == [{"name": "report.txt", "size": len(report)}]
+    assert await capture(*command, "--get=report.txt") == report
+    print("Retained Inbox, Outbox and exact report bytes verified after removal.")
 
 
 if __name__ == "__main__":
@@ -141,7 +153,9 @@ if __name__ == "__main__":
         "--pi", action="store_true", help="Create and remove a real scratch Devbox with mock inference"
     )
     args = parser.parse_args()
-    with scratch_pi() if args.pi else nullcontext(Demo()) as box:
-        asyncio.run(main(box))
+    with scratch_pi(retain_files=True) if args.pi else nullcontext(Demo()) as box:
+        report = asyncio.run(main(box))
         # Shutting Agentpass down must leave externally managed instances running.
         assert asyncio.run(box.workdir()) == "/workspace"
+    if args.pi:
+        asyncio.run(verify_retention(box.instance, report))

@@ -49,28 +49,37 @@ def test_origin_validation(value):
         web_url(value, origin_only=True)
 
 
-async def test_file_helper(tmp_path):
-    inbox = tmp_path / "inbox"
-    outbox = tmp_path / "outbox"
-    inbox.mkdir()
-    outbox.mkdir()
-    code = "from agentpass.guest_files import transfer; import sys; transfer(*sys.argv[1:])"
-
-    async def run(action, name="", data=b""):
-        return await capture(sys.executable, "-c", code, action, name, str(inbox), str(outbox), data=data)
-
-    await run("put", "hello world", b"\x00\xff")
-    assert (inbox / "hello world").read_bytes() == b"\x00\xff"
+async def test_live_file_commands(monkeypatch):
+    box = devbox.Devbox("devbox-blue")
+    listing = {"inbox": [], "outbox": [{"name": "--saved", "size": 2}]}
+    run = AsyncMock(side_effect=[json.dumps(listing).encode(), b"", b"\x00\xff", OSError("duplicate")])
+    monkeypatch.setattr(devbox, "capture", run)
+    command = ("devbox", "files", box.instance)
+    assert await box.files("list") == listing
+    run.assert_awaited_with(*command, limit=guest_files.MAX_LISTING)
+    await box.files("put", "-a b*.txt", b"\x00\xff")
+    run.assert_awaited_with(*command, "--put=-a b*.txt", data=b"\x00\xff", limit=0)
+    assert await box.files("get", "--saved") == b"\x00\xff"
+    run.assert_awaited_with(*command, "--get=--saved", limit=guest_files.MAX_BYTES)
     with pytest.raises(OSError):
-        await run("put", "hello world", b"replace")
-    (outbox / "link").symlink_to(inbox / "hello world")
-    (outbox / "out").write_bytes(b"\x00test")
-    assert json.loads(await run("list"))["outbox"] == [{"name": "out", "size": 5}]
-    assert await run("get", "out") == b"\x00test"
-    with pytest.raises(OSError):
-        await run("get", "link")
+        await box.files("put", "-a b*.txt", b"replacement")
     for name in ["", "..", "./out", "/etc/passwd", "a\\b", "bad\n"]:
-        assert not guest_files.valid(name)
+        with pytest.raises(ValueError):
+            await box.files("get", name)
+    with pytest.raises(ValueError):
+        await box.files("saved", "out")
+    assert run.await_count == 4
+
+
+@pytest.mark.parametrize(
+    "item", [{"name": "../x", "size": 1}, {"name": "x", "size": -1}, {"name": "x", "size": True}]
+)
+def test_reject_invalid_file_listings(item):
+    with pytest.raises(ValueError):
+        guest_files.listing(json.dumps({"inbox": [], "outbox": [item]}).encode())
+
+
+async def test_capture_is_bounded():
     with pytest.raises(ValueError):
         await capture(sys.executable, "-c", "print('a' * 100000)", limit=10)
 

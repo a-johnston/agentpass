@@ -25,7 +25,7 @@ Open the link printed on stdout. Click **Start session**. Try `hello`, `slow` (s
 uv run agentpass --instance blue
 ```
 
-`blue` is an example: supply the ID of an already running, configured instance with an ACP harness. It needs `python3` in the guest for file transfers. Enter a backend origin on stdin, or press Enter / supply EOF for `http://127.0.0.1:8092`. Use `--port` to change the loopback port. With the local build, the same server serves both the page and the API. A separate static host can serve the contents of `src/agentpass/static/` unchanged:
+`blue` is an example: supply the ID of an already running, configured instance with an ACP harness. Use a Devbox CLI with `devbox files` support. Live file transfers need `python3` in the guest (included in current Devbox runtime images). Enter a backend origin on stdin, or press Enter / supply EOF for `http://127.0.0.1:8092`. Use `--port` to change the loopback port. With the local build, the same server serves both the page and the API. A separate static host can serve the contents of `src/agentpass/static/` unchanged:
 
 ```sh
 printf '%s\n' https://tunnel.example.org | uv run agentpass --instance blue --frontend https://pages.example.org/agentpass/
@@ -39,11 +39,11 @@ Opening the short `#i.` link only inspects the invitation. **Start session** red
 
 One prompt at a time. Closing the page does not terminate the agent. The launcher keeps the last 8 MiB of activity in memory. Ctrl+C ends access and closes ACP **without removing the instance**. Devbox may retain work and transcripts separately.
 
-The Files pane exchanges regular files up to 16 MiB each. Inbox uploads show transfer progress, then “Saving…” while the guest receives the file. A temporary checkmark confirms delivery. Uploads do not overwrite files or send prompts. Ask the agent to read `/devbox/inbox/NAME` and put downloads in `/devbox/outbox/`. Listings show at most 500 files per directory. No preview, arbitrary guest paths or access to the operator's filesystem.
+The Files pane exchanges regular files up to 16 MiB each. Inbox uploads show transfer progress, then “Saving…” while the guest receives the file. A temporary checkmark confirms delivery. Uploads do not overwrite files or send prompts. Ask the agent to read `/devbox/inbox/NAME` and put downloads in `/devbox/outbox/`. Listings show at most 500 files per directory. Agentpass uses only the live `devbox files` interface. No preview, arbitrary guest paths, saved-state access or access to the operator's filesystem.
 
 ## Test real Pi against scripted inference
 
-With a running container engine and a Devbox version supporting `new --private-config DIR` on `PATH`, run:
+With a running container engine and a Devbox CLI supporting `files`, `new --private-config DIR` and `--retain-files` on `PATH`, run:
 
 ```sh
 uv run python -m dev.pi_fixture
@@ -51,7 +51,7 @@ uv run python -m dev.pi_fixture
 
 This development command owns a fresh scratch instance. It runs `devbox new pi --no-project --private-config dev/pi-config --acp --json`, then feeds `dev/mock_server.py` to Python inside the guest. The model endpoint is guest loopback only. No provider account, desktop inference server, project mount or shared login is needed. The config directory contains a single dummy provider and default model selection. Devbox copies those files before startup; Agentpass doesn't edit Pi's home.
 
-Keep the link local. Upload `note.txt` and send **multi**: the fixture requests a real `read`, then a real `write` to `/devbox/outbox/report.txt`. Other exact prompts: `read`, `write`, `bash` (runs `pwd`), `long`, `slow`, `think`, `error`; otherwise text is echoed. Reasoning visibility depends on the harness. Ctrl+C removes only this fixture's container. Devbox retains saved state for separate `devbox cleanup`; its inbox and outbox disappear on removal. Normal `agentpass --instance` never owns a container.
+Keep the link local. Upload `note.txt` and send **multi**: the fixture requests a real `read`, then a real `write` to `/devbox/outbox/report.txt`. Other exact prompts: `read`, `write`, `bash` (runs `pwd`), `long`, `slow`, `think`, `error`; otherwise text is echoed. Reasoning visibility depends on the harness. Ctrl+C removes only this fixture's container. Devbox retains the workspace and transcript for separate `devbox cleanup`; Inbox and Outbox disappear on removal unless you opt in with `uv run python -m dev.pi_fixture --retain-files`. To recover retained files after removal, the operator can run `devbox files ID --saved` and `devbox files ID --saved --get=report.txt > recovered.txt`. Normal `agentpass --instance` never owns a container or changes its retention policy.
 
 ## Checks
 
@@ -63,7 +63,7 @@ npm test
 npm run build
 # Optional: after installing Playwright's Chromium, or with CHROMIUM_BIN set
 uv run --with playwright python -m dev.smoke
-# Same flow with real Pi, including the read/write tool round trip:
+# Real Pi, including the read/write tool round trip and retained report after removal:
 uv run --with playwright python -m dev.smoke --pi
 ```
 
