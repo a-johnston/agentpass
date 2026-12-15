@@ -15,6 +15,7 @@ from agentpass.links import invitation
 from agentpass.presets import load
 from agentpass.server import STATIC, application
 from agentpass.session import Session
+from dev.bridge_fixture import bridge_preset
 from dev.demo import Demo
 from dev.pi_fixture import PRESETS
 
@@ -24,30 +25,32 @@ async def instances():
     return {row["id"] for row in rows}
 
 
-async def check_adapter(instance):
+async def check_adapter(instance, alias):
     probe = """
-import http.client, json, socket
+import http.client, json, socket, sys
 assert [name for _, name in socket.if_nameindex()] == ['lo']
 def request(method, path, body=None):
     conn = http.client.HTTPConnection('127.0.0.1', 8099, timeout=3)
     conn.request(method, path, body)
     return conn.getresponse()
 models = json.load(request('GET', '/v1/models'))
-assert [m['id'] for m in models['data']] == ['mock-1']
+assert [m['id'] for m in models['data']] == [sys.argv[1]]
 assert request('GET', '/v1/status').status == 404
 invalid = {'model':'other', 'stream':True, 'messages':[{'role':'user','content':'no'}]}
 assert request('POST', '/v1/chat/completions', json.dumps(invalid)).status == 400
 """
-    await capture("devbox", "exec", instance, "python3", "-I", "-c", probe)
+    await capture("devbox", "exec", instance, "python3", "-I", "-c", probe, alias)
 
 
-async def main(target):
+async def main(target, monitor=None):
     site = web.Application()
     site.router.add_static("/app/", STATIC)
     token = secrets.token_urlsafe(16)
     session = Session(target)
     real_pi = not isinstance(target, Demo)
     if real_pi:
+        alias = "session-model" if monitor else "mock-1"
+        monitor = monitor or target.model
         initial = await instances()
     async with TestServer(site) as pages, async_playwright() as engine:
         origin = str(pages.make_url("/").origin())
@@ -77,7 +80,7 @@ async def main(target):
             await page.goto(url, wait_until="domcontentloaded")
             await expect(page.locator("#start")).to_be_visible()
             assert session.agent is None
-            await expect(page.locator("#details")).to_contain_text("Dummy")
+            await expect(page.locator("#details")).to_contain_text(target.details["Model"])
             if real_pi:
                 await expect(page.locator("#details")).to_contain_text("Ubuntu")
                 await expect(page.locator("#details dt:has-text('Internet access') + dd")).to_have_text(
@@ -94,8 +97,8 @@ async def main(target):
             if real_pi:
                 instance = session.box.instance
                 assert instance not in initial and await instances() == initial | {instance}
-                await check_adapter(instance)
-                assert target.model.requests == 0
+                await check_adapter(instance, alias)
+                assert monitor.requests == 0
                 print("Verified one loopback-only guest, local catalog and model restriction after reload.")
             session_url = page.url
             assert "#s." in session_url and token not in session_url
@@ -162,13 +165,13 @@ async def main(target):
             await expect(page.locator("#stop")).to_be_visible()
             if real_pi:
                 await expect(page.locator(".reply").last).to_contain_text("Line 1", timeout=10000)
-                assert target.model.requests >= 5 and not target.model.cancelled.is_set()
+                assert monitor.requests >= 5 and not monitor.cancelled.is_set()
             await page.reload(wait_until="domcontentloaded")
             await page.click("#stop", timeout=4000)
             await expect(page.locator(".notice")).to_contain_text("Stopped")
             await expect(page.locator(".user")).to_have_count(3 if real_pi else 2)
             if real_pi:
-                await asyncio.wait_for(target.model.cancelled.wait(), 3)
+                await asyncio.wait_for(monitor.cancelled.wait(), 3)
                 print("Verified Stop disconnected the host-side inference request.")
             await page.close()
             # A fresh browser context has no tab state or cookies. Only the session link works.
@@ -178,11 +181,11 @@ async def main(target):
             await fresh.goto(session_url)
             await expect(fresh.locator(".notice")).to_contain_text("Stopped")
             if real_pi:
-                before = target.model.requests
+                before = monitor.requests
                 await fresh.fill("#prompt", "Back after stop")
                 await fresh.click("#send")
                 await expect(fresh.locator(".reply").last).to_contain_text("Back after stop", timeout=10000)
-                assert target.model.requests == before + 1
+                assert monitor.requests == before + 1
             assert not errors, errors
             await browser.close()
             print("Cross-origin start, Markdown, files, reload and cancellation passed.")
@@ -201,10 +204,19 @@ async def verify_retention(instance, report):
     print("Retained Inbox, Outbox and exact report bytes verified after removal.")
 
 
+async def run(args):
+    if args.bridge:
+        async with bridge_preset(args.bridge) as (target, monitor):
+            await main(target, monitor)
+    else:
+        await main(load("reports", PRESETS) if args.pi else Demo())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--pi", action="store_true", help="Create and remove a real scratch Devbox with mock inference"
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pi", action="store_true", help="Real scratch Devbox with scripted inference")
+    mode.add_argument(
+        "--bridge", metavar="LLM_LAUNCHER", help="Real Pi and external bridge with scripted backend"
     )
-    args = parser.parse_args()
-    asyncio.run(main(load("reports", PRESETS) if args.pi else Demo()))
+    asyncio.run(run(parser.parse_args()))

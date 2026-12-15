@@ -27,7 +27,7 @@ With a running container engine and a Devbox CLI supporting `new --network none`
 uv run agentpass --preset playground --config dev/presets.toml
 ```
 
-Press Enter for a local link. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. The current presets run **real Pi with a scripted model**, not a general-purpose LLM.
+Press Enter for a local link. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. Both example presets use **real Pi with a scripted model**. To connect a real model, see [Use a desktop bridge](#use-a-desktop-bridge).
 
 Give each environment a TOML table. `--preset NAME` selects one table in `--config FILE` or, by default, `$XDG_CONFIG_HOME/agentpass/presets.toml` (`~/.config/agentpass/presets.toml`). Example:
 
@@ -41,9 +41,34 @@ allow_root = false
 retain_files = false
 ```
 
-`harness`, `inference` and `network` are required and only the values shown are supported. The title defaults to the table name; both booleans default to false. `allow_root = true` explicitly requests guest sudo, reducing isolation; use only on a dedicated runner. `retain_files = true` keeps the Inbox and Outbox after removal (see the `reports` example). The browser cannot select a different policy. Unknown fields, project paths, repositories, credentials and network fallbacks are not accepted. Extra `--detail` labels cannot override preset facts.
+`harness = "pi"`, `network = "none"` and either `inference = "scripted"` or `inference = "bridge"` are required. The title defaults to the table name; both booleans default to false. `allow_root = true` explicitly requests guest sudo, reducing isolation; use only on a dedicated runner. `retain_files = true` keeps the Inbox and Outbox after removal (see the `reports` example). The browser cannot select a different policy. Unknown fields, project paths, repositories, inline credentials and network fallbacks are not accepted. Extra `--detail` labels cannot override preset facts.
 
 Ctrl+C closes the gateway and removes the managed container, **not** its saved Devbox state. If creation is underway, the launcher waits for its ID to remove it. A failed start uses up the invitation; check stderr and issue a new link. After a forced kill or failed removal, use `devbox ls` and confirm the ID before `devbox rm ID`. Automatic crash reconciliation is not yet supported.
+
+## Use a desktop bridge
+
+On the inference machine, run `llm-launcher --bridge` with authentication enabled (an API key or managed keystore, **not** `--local`). Select an exact launcher preset ID. For example, with a key already configured on the desktop, `llm-launcher --bridge my-preset` listens on `127.0.0.1:8090` by default. Use a protected connection such as an operator-managed SSH forward to that listener, or a trusted HTTPS origin. Agentpass never configures a tunnel.
+
+On the Agentpass host, put the corresponding bearer token **alone** in a private regular file that you own (`chmod 600 bridge.key`). Add this table to your own `presets.toml` beside the key:
+
+```toml
+[desktop]
+title = "Pi workspace"
+harness = "pi"
+network = "none"
+inference = "bridge"
+
+[desktop.bridge]
+origin = "http://127.0.0.1:8090"
+preset = "my-preset"
+key_file = "bridge.key"
+label = "Local model"
+context_window = 32768
+```
+
+Run `uv run agentpass --preset desktop --config /path/to/presets.toml`. The origin is the **bridge**, not the browser's API origin; omit `/v1`. HTTP is accepted only on loopback. The key path is relative to the TOML file unless absolute. `label` is public (default `Local model`). Set `context_window` to the model's actual text context (default 32,768); output is capped at 4,096 tokens per call.
+
+The launcher validates the selected configuration and reads the key before printing an invitation. It does not query the catalog or start a model. The **first prompt** requests the selected preset. The guest sees only `session-model`, a dummy key and its own loopback adapter. Upstream credentials, origin and preset ID are not included in the guest seed or invitation. No fallback to another model on errors. Restart the launcher to pick up key or config changes.
 
 ## Share an existing instance
 
@@ -95,6 +120,8 @@ npm run build
 uv run --with playwright python -m dev.smoke
 # Verify offline Pi, the host gateway, cancellation, file tools and retained report:
 uv run --with playwright python -m dev.smoke --pi
+# Exercise an actual llm-launcher with its bridge extra, starting only a scripted backend:
+uv run --with playwright python -m dev.smoke --bridge /path/to/llm-launcher
 ```
 
 Build the page before packaging if you want local serving. The static build includes third-party license notices. Do not publish the repository root as the site.

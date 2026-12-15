@@ -21,11 +21,11 @@ Exit test: open one link, explicitly connect, upload a note, ask the agent to re
 
 ## 3. Launch from a preset
 
-The Pi fixture runs the [offline inference gateway](design.md#inference-while-offline) with a scripted, authenticated upstream outside the guest. Use `uv run --with playwright python -m dev.smoke --pi` to exercise streaming, tools, cancellation, grant revocation and rejection of unauthorized requests without a GPU. Real PC bridge integration and testing are still pending.
+The Pi fixture runs the [offline inference gateway](design.md#inference-while-offline) with a scripted, authenticated upstream outside the guest. Use `uv run --with playwright python -m dev.smoke --pi` to exercise streaming, tools, cancellation, grant revocation and rejection of unauthorized requests without a GPU. `--bridge /path/to/llm-launcher` instead exercises a real external `llm-launcher --bridge` and `chat-bridge`, with only the model backend scripted.
 
 `agentpass --preset NAME [--config FILE]` provisions offline Pi on redemption. The launcher reports preparation and ACP startup separately, keeps the invitation spent on failure, and removes the owned guest on shutdown without deleting saved state. `--instance` continues to attach without assuming ownership.
 
-Remaining: support a protected real bridge, test the inference host offline, busy and available, and reconcile abandoned instances after a crash without deleting reused or unrelated IDs. Offer recipient-selected public GitHub repositories only once restricted web egress can be enforced before cloning.
+Bridge presets now pin an exact model and read a host-only token file. Remaining: test the desktop inference host offline, busy and available with the actual GPU model, and reconcile abandoned instances after a crash without deleting reused or unrelated IDs. Offer recipient-selected public GitHub repositories only once restricted web egress can be enforced before cloning.
 
 ## 4. Optional browser integration
 

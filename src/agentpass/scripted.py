@@ -41,6 +41,8 @@ def script(messages):
 
 
 class ScriptedModel:
+    label = "Dummy (mock-1)"
+
     def __init__(self):
         self.requests = 0
         self.cancelled = asyncio.Event()
