@@ -9,26 +9,36 @@ const api = (path, body) => request(backend, key, path, body);
 const render = transcript($('messages'), $('scroll'));
 const refresh = filePanel(api, (file, progress) => uploadFile(backend, key, file, progress));
 const feedback = text => { $('feedback').textContent = text; };
+
+function showStatus(name) {
+  const status = $('status');
+  status.classList.toggle('live', ['provisioning', 'starting', 'ready', 'busy'].includes(name));
+  status.classList.toggle('failure', name === 'failed');
+  status.textContent = ({
+    provisioning: 'Preparing workspace…', starting: 'Preparing workspace…',
+    ready: 'Connected', busy: 'Working…', reconnecting: 'Reconnecting…',
+    failed: 'Connection failed', closed: 'Disconnected',
+  })[name] || '';
+}
+
 function controls() {
   $('send').hidden = state === 'busy';
   $('send').disabled = !online || state !== 'ready';
   $('stop').hidden = state !== 'busy';
   $('stop').disabled = !online;
   $('files').hidden = $('panel').hidden && !['ready', 'busy'].includes(state);
-  $('status').classList.toggle('live', online && state !== 'closed');
-  $('status').textContent = !online ? 'Reconnecting…' :
-    ({ provisioning: 'Preparing workspace…', starting: 'Connecting…', ready: 'Connected', busy: 'Working…', closed: 'Disconnected' })[state];
+  showStatus(online || state === 'failed' ? state : 'reconnecting');
 }
 
-async function connect() {
+async function connect(initialState) {
   $('welcome').hidden = true;
   $('workspace').hidden = false;
   $('prompt').focus();
-  state = 'starting';
+  state = initialState;
   online = true;
   controls();
   let cursor = 0;
-  while (state !== 'closed') {
+  while (true) {
     try {
       const response = await api(`events?after=${cursor}`);
       online = true;
@@ -38,11 +48,11 @@ async function connect() {
         render(event, event.seq !== cursor + 1);
         cursor = event.seq;
         if (event.kind === 'state') {
-          state = event.state;
+          state = event.reason === 'startup_failed' ? 'failed' : event.state;
           if (event.agent) $('agent').textContent = event.agent;
           controls();
-          if (state === 'closed') {
-            feedback(event.reason === 'startup_failed'
+          if (state === 'failed' || state === 'closed') {
+            feedback(state === 'failed'
               ? 'The agent could not start. Ask the host to check the setup and send a new invitation.'
               : 'Agent disconnected. Ask the host for a new invitation.');
             return;
@@ -52,7 +62,7 @@ async function connect() {
       }
     } catch (error) {
       if (error.status === 401 || error.status === 403) {
-        state = 'closed';
+        state = 'failed';
         controls();
         feedback('This session is no longer available.');
         return;
@@ -113,11 +123,11 @@ async function boot() {
   $('invitation').hidden = false;
   let link;
   try { link = decodeLink(location.hash); }
-  catch { $('status').textContent = 'Invalid link'; $('intro').textContent = 'Ask your host for a complete invitation.'; return; }
+  catch { $('intro').textContent = 'Invalid link. Ask your host for a complete invitation.'; return; }
   backend = link.backend;
   if (link.key) {
     key = link.key;
-    return connect();
+    return connect('reconnecting');
   }
   $('address').textContent = backend;
   try {
@@ -125,10 +135,8 @@ async function boot() {
     $('title').textContent = `Join ${info.instance}`;
     $('intro').textContent = '';
     showDetails($('details'), info.details);
-    $('status').textContent = 'Invited';
     $('start').hidden = false;
   } catch (error) {
-    $('status').textContent = 'Unavailable';
     $('intro').textContent = error.status === 409 ? 'This invitation has already been used.' : 'Check the link or ask your host if the agent is available.';
     return;
   }
@@ -136,12 +144,15 @@ async function boot() {
   const session = newSession(backend);
   $('start').onclick = async () => {
     $('start').disabled = true;
+    $('intro').textContent = '';
+    showStatus('starting');
     try {
       await request(backend, link.invite, 'start', session.key);
       key = session.key;
       history.replaceState(null, '', session.hash);
-      connect();
+      connect('starting');
     } catch (error) {
+      showStatus(error.status === 409 ? '' : 'failed');
       $('intro').textContent = error.status === 409 ? 'This invitation has already been used.' : 'Could not connect. Try again.';
       $('start').disabled = false;
     }

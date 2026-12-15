@@ -21,13 +21,8 @@ export function linkBuilder() {
   const key = $('invite-key');
   const link = $('share-link');
   const copy = $('copy-link');
+  const showError = message => { $('check-error').textContent = message; };
   let timer, current, copied;
-
-  function status(text, error = '') {
-    $('status').textContent = text;
-    $('status').classList.toggle('live', !$('preview').hidden);
-    $('check-error').textContent = error;
-  }
 
   function changed(event) {
     server.onblur = null;
@@ -40,7 +35,7 @@ export function linkBuilder() {
     copy.textContent = 'Copy';
     $('copy-note').textContent = '';
     $('preview').hidden = true;
-    status('Link setup');
+    showError('');
     const address = server.value.trim();
     const token = key.value.trim();
     if (!address || !token) return;
@@ -57,10 +52,9 @@ export function linkBuilder() {
     timer = setTimeout(async () => {
       let backend, url;
       try { backend = serverOrigin(address); }
-      catch { return status('Link setup', 'Enter an HTTPS server URL without a path, or use HTTP on loopback.'); }
+      catch { return showError('Enter an HTTPS server URL without a path, or use HTTP on loopback.'); }
       try { url = invitationLink(backend, token); }
-      catch { return status('Link setup', 'Paste the 22-character invitation key printed by Agentpass.'); }
-      status('Verifying…');
+      catch { return showError('Paste the 22-character invitation key printed by Agentpass.'); }
       const timeout = setTimeout(() => check.abort(), 10000);
       try {
         const info = await inspectInvite(backend, token, check.signal);
@@ -70,10 +64,9 @@ export function linkBuilder() {
         $('preview').hidden = false;
         link.value = url;
         copy.disabled = false;
-        status('Verified');
       } catch (error) {
         if (current !== check) return;
-        status('Not verified', error.status === 409 ? 'This invitation has already been used.' :
+        showError(error.status === 409 ? 'This invitation has already been used.' :
           error.status === 401 ? 'This server did not accept the invitation key.' :
           `Could not verify the invitation. Check the server URL and that it allows ${location.origin}.`);
       } finally { clearTimeout(timeout); }

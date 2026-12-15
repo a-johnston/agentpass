@@ -55,6 +55,7 @@ async def build_link(browser, origin, backend, token, target):
     base = f"{origin}/app/index.html"
     await page.goto(base, wait_until="domcontentloaded")
     await expect(page.locator("#setup")).to_be_visible()
+    await expect(page.locator("#status")).to_be_hidden()
     await expect(page.locator("#start")).to_be_hidden()
     await page.fill("#server-url", backend + "/")
     await page.fill("#invite-key", "not-a-key")
@@ -63,6 +64,7 @@ async def build_link(browser, origin, backend, token, target):
     await page.fill("#invite-key", token)
     await expect(page.locator("#preview-title")).to_have_text(target.title)
     await expect(page.locator("#preview-details")).to_contain_text(target.details["Model"])
+    await expect(page.locator("#status")).to_be_hidden()
     await expect(page.locator("#start")).to_be_hidden()
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.url == base and await page.evaluate("sessionStorage.length + localStorage.length") == 0
@@ -129,6 +131,7 @@ async def main(target, monitor=None):
             print("Opening invitation", flush=True)
             await page.goto(url, wait_until="domcontentloaded")
             await expect(page.locator("#start")).to_be_visible()
+            await expect(page.locator("#status")).to_be_hidden()
             assert session.agent is None
             await expect(page.locator("#details")).to_contain_text(target.details["Model"])
             if real_pi:
@@ -146,6 +149,7 @@ async def main(target, monitor=None):
                 await expect(page.locator("#status")).to_have_text("Preparing workspace…")
                 await page.reload(wait_until="domcontentloaded")
             await expect(page.locator("#send")).to_be_enabled(timeout=60000 if real_pi else 5000)
+            await expect(page.locator("#status")).to_have_text("Connected")
             if real_pi:
                 instance = session.box.instance
                 assert instance not in initial and await instances() == initial | {instance}
@@ -154,6 +158,7 @@ async def main(target, monitor=None):
                 print("Verified one loopback-only guest, local catalog and model restriction after reload.")
             await builder.fill("#invite-key", token)
             await expect(builder.locator("#check-error")).to_contain_text("already been used")
+            await expect(builder.locator("#status")).to_be_hidden()
             await expect(builder.locator("#copy-link")).to_be_disabled()
             await builder.close()
             session_url = page.url
@@ -219,6 +224,7 @@ async def main(target, monitor=None):
             await page.fill("#prompt", "slow")
             await page.click("#send")
             await expect(page.locator("#stop")).to_be_visible()
+            await expect(page.locator("#status")).to_have_text("Working…")
             if real_pi:
                 await expect(page.locator(".reply").last).to_contain_text("Line 1", timeout=10000)
                 assert monitor.requests >= 5 and not monitor.cancelled.is_set()
@@ -234,6 +240,7 @@ async def main(target, monitor=None):
             fresh = await browser.new_page()
             await fresh.goto(url)
             await expect(fresh.locator("#intro")).to_contain_text("already been used")
+            await expect(fresh.locator("#status")).to_be_hidden()
             await fresh.goto(session_url)
             await expect(fresh.locator(".notice")).to_contain_text("Stopped")
             if real_pi:
