@@ -2,18 +2,15 @@
 
 import asyncio
 import json
-import os
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
 
-import acp
 import aiohttp
 
 from . import adapter
 from .adapter import MAX_REQUEST, frame
 from .completions import completion
 from .links import web_url
+from .pipe import adapter_pipe
 
 MAX_RESPONSE = 16 * 1024 * 1024
 ERRORS = {
@@ -134,36 +131,5 @@ async def relay(reader, writer, grant):
             active = tasks.create_task(complete(client, grant, raw, writer))
 
 
-async def discard(reader):
-    # asyncio can pause a subprocess pipe once its reader fills. Keep draining
-    # without retaining bytes while the transport closes stdin and reaps exec.
-    while await reader.read(65536):
-        pass
-
-
-@asynccontextmanager
-async def gateway(python, grant, *, port=8099):
-    """Start before ACP. Lost pipes close the session, never restart the grant."""
-    source = Path(adapter.__file__).read_text(encoding="utf-8")
-    command = (*python, "-I", "-c", source, str(port), grant.alias)
-    async with (
-        asyncio.TaskGroup() as cleanup,
-        acp.spawn_stdio_transport(*command, env=os.environ, stderr=asyncio.subprocess.DEVNULL) as (
-            reader,
-            writer,
-            _,
-        ),
-    ):
-        try:
-            async with asyncio.timeout(20):
-                bound = int.from_bytes(await reader.readexactly(2))
-                if not bound or (port and port != bound):
-                    raise RuntimeError("Inference adapter did not bind the expected port")
-            async with asyncio.TaskGroup() as tasks:
-                pipe = tasks.create_task(relay(reader, writer, grant))
-                try:
-                    yield bound
-                finally:
-                    pipe.cancel()
-        finally:
-            cleanup.create_task(discard(reader))
+def gateway(python, grant, *, port=8099):
+    return adapter_pipe(python, adapter, port, relay, grant, grant.alias)

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import secrets
 
 from aiohttp import web
@@ -84,8 +85,10 @@ async def main(target, monitor=None):
             if real_pi:
                 await expect(page.locator("#details")).to_contain_text("Ubuntu")
                 await expect(page.locator("#details dt:has-text('Internet access') + dd")).to_have_text(
-                    "Disabled"
+                    "Restricted (TCP 443)" if target.web else "Disabled"
                 )
+                if target.web:
+                    await expect(page.locator("#details")).to_contain_text("github.com")
                 await expect(page.locator("#title")).to_have_text("Join Pi reports")
                 assert session.box is None and await instances() == initial
                 print("Verified no guest before Start.")
@@ -186,6 +189,15 @@ async def main(target, monitor=None):
                 await fresh.click("#send")
                 await expect(fresh.locator(".reply").last).to_contain_text("Back after stop", timeout=10000)
                 assert monitor.requests == before + 1
+                if target.web:
+                    await fresh.fill("#prompt", "github")
+                    await fresh.click("#send")
+                    await expect(fresh.locator(".reply").last).to_contain_text(
+                        re.compile(r"[a-f0-9]{40}\s+HEAD"), timeout=30000
+                    )
+                    print(
+                        "Verified Pi received proxy instructions and read GitHub HEAD through its bash tool."
+                    )
             assert not errors, errors
             await browser.close()
             print("Cross-origin start, Markdown, files, reload and cancellation passed.")
@@ -206,7 +218,7 @@ async def verify_retention(instance, report):
 
 async def run(args):
     if args.bridge:
-        async with bridge_preset(args.bridge) as (target, monitor):
+        async with bridge_preset(args.bridge, proxy=args.proxy) as (target, monitor):
             await main(target, monitor)
     else:
         await main(load("reports", PRESETS) if args.pi else Demo())
@@ -219,4 +231,10 @@ if __name__ == "__main__":
     mode.add_argument(
         "--bridge", metavar="LLM_LAUNCHER", help="Real Pi and external bridge with scripted backend"
     )
-    asyncio.run(run(parser.parse_args()))
+    parser.add_argument(
+        "--proxy", action="store_true", help="With --bridge, verify a public GitHub HEAD through Pi"
+    )
+    args = parser.parse_args()
+    if args.proxy and not args.bridge:
+        parser.error("--proxy requires --bridge")
+    asyncio.run(run(args))

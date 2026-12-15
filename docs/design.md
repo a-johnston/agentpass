@@ -26,13 +26,13 @@ static page ── HTTPS, bearer auth ── foreground Agentpass ── ACP std
 
 ## Networking and inference
 
-**Today:** managed Pi uses `devbox new --network none` with either a scripted model on the launcher host or an authenticated `llm-launcher --bridge` origin. Guest loopback serves only an adapter. The CLI and development shortcut use the same on-demand provisioning path. Neither the container nor its inference pipe exists before redemption. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
+**Today:** managed Pi uses `devbox new --network none` with either a scripted model on the launcher host or an authenticated `llm-launcher --bridge` origin. Guest loopback serves the model adapter and, only with `network = "proxy"`, a separate CONNECT adapter. The CLI and development shortcut use the same on-demand provisioning path. Neither the container nor its inference pipe exists before redemption. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
 
 **Proposed deployment:** keep model access independent of internet access. Run foreground Agentpass in a trusted LXC, and Devbox with rootless Podman in a disposable runner VM. Start with one active invitation per runner. Guest root is not a separate kernel boundary. Agentpass initiates the authenticated runner connection; do not expose the runner's management interface to the guest.
 
 ```text
 Guest Pi → 127.0.0.1:8099 → guest adapter ═ separate Devbox exec stdio ═ Agentpass gateway → PC bridge
-Guest tools → optional filtered web egress → public destinations only
+Guest tools → 127.0.0.1:8100 → CONNECT adapter ═ independent exec stdio ═ pinned public IPv4:443
 ```
 
 ### Inference while offline
@@ -48,8 +48,10 @@ The adapter and every byte from it are untrusted. The trusted gateway runs in th
 
 ### Optional public web access
 
-For repositories and package installation, propose a separate **web-only** profile, not unrestricted internet. Keep inference on the same stdio path; the guest never needs an IP route to the PC. Use a dedicated runner network with default-deny filtering outside the guest. Block runner-local destinations at the VM as well: rootless networking can translate host aliases locally without crossing the perimeter firewall.
+**Implemented: opt-in CONNECT to a short list of destinations.** Both managed profiles use the engine's `--network none`. The `proxy` preset additionally opens its own `devbox exec` stream before ACP, separate from inference. Proxy environment variables are client instructions, not enforcement. Even guest root has no ordinary egress route. The launcher never binds a host proxy listener or mounts a host socket.
 
-Permit only controlled DNS and outbound TCP 80/443 to public IPv4 destinations initially. Enforce the policy on actual destinations, including after address translation; hostnames alone do not cover redirects or DNS changes. Deny non-public ranges, metadata, other guests, management and overlay networks, and operator-owned addresses including public aliases and hairpin routes. Disable IPv6 until equivalent filtering is verified. No guest-controlled firewall, proxy settings or network names as a security boundary. Public access still permits data exfiltration.
+At redemption, before creating a guest, resolve up to 32 exact operator-provided names as absolute IPv4 queries. Reject empty or mixed unsafe answers, non-public and special addresses, addresses bound on the launcher, bridge addresses and any extra `deny_ipv4` networks. Pin a single result per name for the session. The guest may lie about everything, including the adapter protocol. The trusted relay only accepts exact `name:443` entries from the pinned table, rechecks local ownership and dials the numeric address directly without resolver fallback. A redirect needs another authorized tunnel. No arbitrary DNS requests, UDP, IPv6 or user-chosen ports. Initialization or pipe failure closes the session; never fall back to normal networking.
 
-Install and verify the policy **before** Devbox runs any clone or guest setup, and keep it in force through teardown. If enforcement is absent, reject the launch, never fall back to `default`. Keep `--repo` unavailable offline. Before advertising web access, test on the deployment engine as the agent and with guest sudo: public GitHub and package downloads must work, controlled host/LAN/peer test listeners and direct bridge access must not, and policy failure must prevent provisioning.
+The relay carries opaque TCP, not verified HTTPS. It does not constrain SNI, virtual hosts sharing an approved IP, uploads or what a permitted server does next. Public access permits data exfiltration. Its one-tunnel and byte limits bound individual transfers, not aggregate use. Do not allow untrusted DNS zones or addresses that can route back into operator services. On the deployment network, use a dedicated egress boundary with post-translation filtering for operator-owned public addresses, management and overlay networks, host, peer and hairpin routes. `deny_ipv4` supplements rather than replaces that boundary. Test the actual runner as both agent and guest root before deployment.
+
+There is no general internet profile or port 80 exception. Devbox cannot use this post-creation proxy to perform its own `--repo` clone. Keep recipient-selected repositories disabled until policy and clone sequencing can be enforced together.

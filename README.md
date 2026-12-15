@@ -1,6 +1,6 @@
 # Agentpass
 
-Share one conversation with a Devbox agent. Attach to a dedicated existing instance or create a fresh offline Pi workspace when the recipient clicks **Start session**. A static page connects to a foreground ACP client. There is no account, daemon, tunnel integration or inference credential in the browser.
+Share one conversation with a Devbox agent. Attach to a dedicated existing instance or create a fresh isolated Pi workspace when the recipient clicks **Start session**. A static page connects to a foreground ACP client. There is no account, daemon, tunnel integration or inference credential in the browser.
 
 **Development preview, not a sandbox.** Use only a dedicated, guest-safe instance and trusted testers. Giving someone this link can give them code execution with the files, credentials and network access of that instance. `--no-project` alone does not disable Devbox's shared login. Do not point this at your personal development environment.
 
@@ -27,7 +27,7 @@ With a running container engine and a Devbox CLI supporting `new --network none`
 uv run agentpass --preset playground --config dev/presets.toml
 ```
 
-Press Enter for a local link. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. Both example presets use **real Pi with a scripted model**. To connect a real model, see [Use a desktop bridge](#use-a-desktop-bridge).
+Press Enter for a local link. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. The example presets use **real Pi with a scripted model**. To connect a real model, see [Use a desktop bridge](#use-a-desktop-bridge).
 
 Give each environment a TOML table. `--preset NAME` selects one table in `--config FILE` or, by default, `$XDG_CONFIG_HOME/agentpass/presets.toml` (`~/.config/agentpass/presets.toml`). Example:
 
@@ -41,7 +41,7 @@ allow_root = false
 retain_files = false
 ```
 
-`harness = "pi"`, `network = "none"` and either `inference = "scripted"` or `inference = "bridge"` are required. The title defaults to the table name; both booleans default to false. `allow_root = true` explicitly requests guest sudo, reducing isolation; use only on a dedicated runner. `retain_files = true` keeps the Inbox and Outbox after removal (see the `reports` example). The browser cannot select a different policy. Unknown fields, project paths, repositories, inline credentials and network fallbacks are not accepted. Extra `--detail` labels cannot override preset facts.
+Select `harness = "pi"`, a network policy (`"none"` or [an explicit proxy](#allow-selected-https-destinations)) and either `inference = "scripted"` or `inference = "bridge"`. The title defaults to the table name; both booleans default to false. `allow_root = true` explicitly requests guest sudo, reducing isolation; use only on a dedicated runner. `retain_files = true` keeps the Inbox and Outbox after removal (see the `reports` example). The browser cannot select a different policy. Unknown fields, project paths, repositories, inline credentials and network fallbacks are not accepted. Extra `--detail` labels cannot override preset facts.
 
 Ctrl+C closes the gateway and removes the managed container, **not** its saved Devbox state. If creation is underway, the launcher waits for its ID to remove it. A failed start uses up the invitation; check stderr and issue a new link. After a forced kill or failed removal, use `devbox ls` and confirm the ID before `devbox rm ID`. Automatic crash reconciliation is not yet supported.
 
@@ -69,6 +69,27 @@ context_window = 32768
 Run `uv run agentpass --preset desktop --config /path/to/presets.toml`. The origin is the **bridge**, not the browser's API origin; omit `/v1`. HTTP is accepted only on loopback. The key path is relative to the TOML file unless absolute. `label` is public (default `Local model`). Set `context_window` to the model's actual text context (default 32,768); output is capped at 4,096 tokens per call.
 
 The launcher validates the selected configuration and reads the key before printing an invitation. It does not query the catalog or start a model. The **first prompt** requests the selected preset. The guest sees only `session-model`, a dummy key and its own loopback adapter. Upstream credentials, origin and preset ID are not included in the guest seed or invitation. No fallback to another model on errors. Restart the launcher to pick up key or config changes.
+
+## Allow selected HTTPS destinations
+
+Keep `network = "none"` for inference without web access. To let tools reach approved destinations, replace that line **inside the preset table**, before any `[desktop.bridge]` heading, with:
+
+```toml
+network = "proxy"
+proxy.hosts = ["github.com"]
+# Also exclude any locally routed public addresses, NAT aliases or management ranges:
+# proxy.deny_ipv4 = ["203.0.113.10/32"]  # replace this documentation address
+```
+
+Try `uv run agentpass --preset github --config dev/presets.toml` for a scripted example. The invitation lists the approved hosts. This is an **explicit CONNECT proxy**, not a normal network interface. The private seed includes instructions for Pi. Inside the guest, use a proxy-aware command such as:
+
+```sh
+https_proxy=http://127.0.0.1:8100 git ls-remote https://github.com/octocat/Hello-World.git HEAD
+```
+
+Agentpass still requests Devbox `--network none`. Disabling the proxy in the guest does not open a route. A separate stdio relay accepts only the listed names on TCP 443. The host resolves them once at redemption, rejects the entire preset on unsafe IPv4 answers, and connects by pinned numeric address. No guest DNS, HTTP port 80, IPv6, wildcards or direct access to the bridge. Include any additional destinations required by tools or redirects explicitly. One tunnel runs at a time, with a 128 MiB limit in each direction per connection. Devbox `--repo` remains unavailable; the relay starts **after** guest creation.
+
+**This is destination filtering, not a guarantee about content.** The host does not decrypt TLS. A permitted IP can serve multiple virtual hosts or other protocols on 443, and permitted sites can receive uploaded data. Only allow destinations you trust. The launcher cannot see post-NAT routing: exclude operator-owned public addresses and enforce private/management network isolation at the deployment perimeter before using this with untrusted guests. See the [network design](docs/design.md#optional-public-web-access).
 
 ## Share an existing instance
 
@@ -122,6 +143,9 @@ uv run --with playwright python -m dev.smoke
 uv run --with playwright python -m dev.smoke --pi
 # Exercise an actual llm-launcher with its bridge extra, starting only a scripted backend:
 uv run --with playwright python -m dev.smoke --bridge /path/to/llm-launcher
+# Add --proxy to the preceding command to exercise a real GitHub lookup through Pi.
+# Live route, destination denial and public GitHub checks (optional --allow-root on a dedicated runner):
+uv run python -m dev.verify_proxy
 ```
 
 Build the page before packaging if you want local serving. The static build includes third-party license notices. Do not publish the repository root as the site.

@@ -28,8 +28,17 @@ async def complete(request):
     if body["model"] != MODEL or "Authorization" in request.headers or "CHAT_BRIDGE_API_KEY" in os.environ:
         raise web.HTTPForbidden()
     print("fixture:request", flush=True)
+    prompt, tool = script(body["messages"])
+    if prompt == "github":
+        system = next(m["content"] for m in body["messages"] if m["role"] == "system")
+        if "https_proxy=http://127.0.0.1:8100" not in system:
+            raise web.HTTPBadRequest(text="Missing proxy instructions")
+        command = (
+            "https_proxy=http://127.0.0.1:8100 git ls-remote https://github.com/octocat/Hello-World.git HEAD"
+        )
+        tool = ("bash", {"command": command})
     try:
-        return await stream(request, *script(body["messages"]))
+        return await stream(request, prompt, tool)
     except (asyncio.CancelledError, ConnectionError):
         print("fixture:cancelled", flush=True)
         raise
@@ -55,7 +64,7 @@ class Monitor:
 
 
 @asynccontextmanager
-async def bridge_preset(launcher):
+async def bridge_preset(launcher, *, proxy=False):
     with TemporaryDirectory(prefix="agentpass-test-") as tmp:
         root = Path(tmp)
         key = secrets.token_urlsafe(32)
@@ -79,10 +88,11 @@ backend = "fixture"
 context-length = 32768
 """)
         presets = root / "agentpass.toml"
+        network = 'network = "proxy"\nproxy.hosts = ["github.com"]' if proxy else 'network = "none"'
         presets.write_text(f"""[reports]
 title = "Pi reports"
 harness = "pi"
-network = "none"
+{network}
 retain_files = true
 inference = "bridge"
 [reports.bridge]

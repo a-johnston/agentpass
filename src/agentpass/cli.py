@@ -39,7 +39,7 @@ def main(argv=None):
     )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--instance", help="Existing guest-safe Devbox instance (not removed on exit)")
-    target.add_argument("--preset", metavar="NAME", help="Create a fresh offline Pi guest on redemption")
+    target.add_argument("--preset", metavar="NAME", help="Create an isolated Pi guest on redemption")
     parser.add_argument(
         "--config", metavar="FILE", help="Preset file (default: ~/.config/agentpass/presets.toml)"
     )

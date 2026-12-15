@@ -1,18 +1,21 @@
 """Local, operator-selected launch policy. Reading one never contacts Devbox."""
 
 import os
+import shutil
 import tomllib
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .bridge import Bridge
 from .devbox import scratch_pi
+from .egress import Policy, proxy
 from .gateway import gateway
 from .scripted import ScriptedModel
 
 PI_CONFIG = Path(__file__).with_name("pi-config")
-SUPPORTED = {"harness": "pi", "network": "none"}
+SUPPORTED = {"harness": "pi"}
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,7 @@ class Preset:
     allow_root: bool = False
     extra: dict[str, str] = field(default_factory=dict)
     model: ScriptedModel | Bridge = field(default_factory=ScriptedModel, repr=False)
+    web: Policy | None = None
 
     def __post_init__(self):
         reserved = {key.casefold() for key in self._environment()}
@@ -39,18 +43,33 @@ class Preset:
             "Model": self.model.label,
             "Workspace": "Empty",
             "Root access": "Enabled" if self.allow_root else "Disabled",
-            "Internet access": "Disabled",
+            "Internet access": "Restricted (TCP 443)" if self.web else "Disabled",
+            **({"Proxy hosts": ", ".join(self.web.hosts)} if self.web else {}),
             "Inbox and Outbox": "Retained after removal" if self.retain_files else "Removed with guest",
         }
 
     @asynccontextmanager
     async def open(self):
-        seed = self.model.seed() if isinstance(self.model, Bridge) else nullcontext(PI_CONFIG)
-        with seed as config:
-            async with scratch_pi(config, retain_files=self.retain_files, allow_root=self.allow_root) as box:
-                python = ("devbox", "exec", box.instance, "python3")
-                async with self.model.serve() as grant, gateway(python, grant):
-                    yield box
+        # Resolve policy before creating anything. The engine always receives
+        # --network none, including when a session gets a separate proxy pipe.
+        bridge = self.model if isinstance(self.model, Bridge) else None
+        pinned = await self.web.pin(bridge.grant.origin if bridge else None) if self.web else None
+        async with AsyncExitStack() as stack:
+            config = stack.enter_context(bridge.seed() if bridge else nullcontext(PI_CONFIG))
+            if self.web:
+                if not bridge:
+                    directory = stack.enter_context(TemporaryDirectory(prefix="agentpass-pi-"))
+                    config = Path(shutil.copytree(PI_CONFIG, directory, dirs_exist_ok=True))
+                (config / "AGENTS.md").write_text(self.web.instructions(), encoding="utf-8")
+            box = await stack.enter_async_context(
+                scratch_pi(config, retain_files=self.retain_files, allow_root=self.allow_root)
+            )
+            python = ("devbox", "exec", box.instance, "python3")
+            if pinned is not None:
+                await stack.enter_async_context(proxy(python, pinned))
+            grant = await stack.enter_async_context(self.model.serve())
+            await stack.enter_async_context(gateway(python, grant))
+            yield box
 
 
 def load(name, path=None, *, extra=None):
@@ -62,12 +81,22 @@ def load(name, path=None, *, extra=None):
         entry = tomllib.load(source).get(name)
     if not isinstance(entry, dict):
         raise ValueError(f"No preset [{name}] in {path}")
-    unknown = entry.keys() - SUPPORTED.keys() - {"title", "retain_files", "allow_root", "inference", "bridge"}
+    unknown = (
+        entry.keys()
+        - SUPPORTED.keys()
+        - {"title", "retain_files", "allow_root", "inference", "bridge", "network", "proxy"}
+    )
     if unknown:
         raise ValueError(f"Unknown preset fields: {', '.join(sorted(unknown))}")
     for key, value in SUPPORTED.items():
         if entry.get(key) != value:
             raise ValueError(f'Preset [{name}] requires {key} = "{value}"')
+    if entry.get("network") == "proxy":
+        web = Policy.load(entry.get("proxy"))
+    elif entry.get("network") == "none" and "proxy" not in entry:
+        web = None
+    else:
+        raise ValueError('Expected network = "none" or network = "proxy" with an explicit host list')
     title = entry.get("title", name)
     if not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title) > 100:
         raise ValueError("Expected a short, printable preset title")
@@ -83,6 +112,7 @@ def load(name, path=None, *, extra=None):
     return Preset(
         title=title.strip(),
         model=model,
+        web=web,
         retain_files=entry.get("retain_files", False),
         allow_root=entry.get("allow_root", False),
         extra=dict(extra or {}),

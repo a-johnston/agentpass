@@ -6,6 +6,13 @@ network = "none"
 allow_root = false
 retain_files = false
 
+[github]
+title = "Pi with GitHub access"
+harness = "pi"
+inference = "scripted"
+network = "proxy"
+proxy.hosts = ["github.com"]
+
 [reports]
 title = "Pi reports"
 harness = "pi"
