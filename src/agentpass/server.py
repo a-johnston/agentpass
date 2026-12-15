@@ -49,8 +49,8 @@ def application(session: Session, invite: str, origin: str):
     async def inspect(request):
         return web.json_response(
             {
-                "instance": session.box.instance,
-                "details": session.box.details,
+                "instance": session.target.title,
+                "details": session.target.details,
                 "claimed": key is not None,
             }
         )
@@ -100,14 +100,16 @@ def application(session: Session, invite: str, origin: str):
         return web.Response(status=204)
 
     async def files(request):
-        if session.state not in ("ready", "busy"):
-            raise web.HTTPConflict()
         action = {"/api/files": "list", "/api/inbox": "put", "/api/outbox": "get"}[request.path]
         name = request.query.get("name", "")
         if action != "list" and not valid(name):
             raise web.HTTPBadRequest()
         async with transfer:
+            if session.state not in ("ready", "busy") or session.box is None:
+                raise web.HTTPConflict()
             data = await request.read() if action == "put" else b""
+            if session.box is None:
+                raise web.HTTPConflict()
             try:
                 result = await session.box.files(action, name, data)
             except (OSError, ValueError, AttributeError) as exc:

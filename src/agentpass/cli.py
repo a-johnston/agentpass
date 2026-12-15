@@ -8,14 +8,15 @@ from aiohttp import web
 
 from .devbox import Devbox, describe
 from .links import invitation, web_url
+from .presets import load
 from .server import STATIC, application
 from .session import Session
 
 
-def serve(box, port, frontend, backend):
+def serve(target, port, frontend, backend):
     token = secrets.token_urlsafe(16)  # 128 random bits, 22 URL-safe characters
     url = urlsplit(frontend)
-    app = application(Session(box), token, f"{url.scheme}://{url.netloc}")
+    app = application(Session(target), token, f"{url.scheme}://{url.netloc}")
 
     def listening(_):
         print(f"Listening on 127.0.0.1:{port}. Keep this link private. Ctrl+C to stop.", file=sys.stderr)
@@ -36,8 +37,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Share a dedicated Devbox agent. Read the backend origin from stdin and print one link.",
     )
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--instance", help="Existing guest-safe Devbox instance (not removed on exit)")
+    target.add_argument("--preset", metavar="NAME", help="Create a fresh offline Pi guest on redemption")
     parser.add_argument(
-        "--instance", required=True, help="Existing guest-safe Devbox instance (not removed on exit)"
+        "--config", metavar="FILE", help="Preset file (default: ~/.config/agentpass/presets.toml)"
     )
     parser.add_argument("--port", type=int, default=8092, help="Local port (default 8092)")
     parser.add_argument("--frontend", help="Separate static page URL, e.g. https://example.org/agentpass/")
@@ -57,8 +61,16 @@ def main(argv=None):
         extra[label.strip()] = content.strip()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
-    if not args.instance or args.instance.startswith("-"):
-        parser.error("Invalid instance")
+    if args.instance is not None:
+        if not args.instance or args.instance.startswith("-"):
+            parser.error("Invalid instance")
+        if args.config is not None:
+            parser.error("--config requires --preset")
+    else:
+        try:
+            selected = load(args.preset, args.config, extra=extra)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     if not args.frontend and not (STATIC / "index.html").is_file():
         parser.error("Build the local page with npm ci && npm run build, or supply --frontend")
     local = f"http://127.0.0.1:{args.port}"
@@ -71,5 +83,7 @@ def main(argv=None):
         frontend = web_url(args.frontend or backend + "/")
     except ValueError as exc:
         parser.error(str(exc))
-    details = asyncio.run(describe(args.instance))
-    serve(Devbox(args.instance, details | extra), args.port, frontend, backend)
+    if args.instance is not None:
+        details = asyncio.run(describe(args.instance))
+        selected = Devbox(args.instance, details | extra)
+    serve(selected, args.port, frontend, backend)

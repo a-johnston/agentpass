@@ -8,9 +8,8 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from aiohttp import web
-from aiohttp.test_utils import TestServer
 
-from agentpass.gateway import Grant
+from .gateway import Grant
 
 MODEL = "fixture-preset"
 ACTIONS = {
@@ -71,8 +70,14 @@ class ScriptedModel:
 
         app = web.Application(client_max_size=5 * 1024 * 1024)
         app.router.add_post("/v1/chat/completions", complete)
-        async with TestServer(app, host="127.0.0.1", handler_cancellation=True) as server:
-            yield Grant(origin=str(server.make_url("/").origin()), alias="mock-1", preset=MODEL, key=key)
+        runner = web.AppRunner(app, handler_cancellation=True, access_log=None, shutdown_timeout=2)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            origin = f"http://127.0.0.1:{runner.addresses[0][1]}"
+            yield Grant(origin=origin, alias="mock-1", preset=MODEL, key=key)
+        finally:
+            await runner.cleanup()
 
 
 async def stream(request, prompt, tool):

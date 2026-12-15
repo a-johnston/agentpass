@@ -11,6 +11,7 @@ import acp
 from acp.schema import DeniedOutcome, RequestPermissionResponse, TextContentBlock
 
 from .devbox import Devbox
+from .presets import Preset
 
 log = logging.getLogger(__name__)
 
@@ -50,8 +51,9 @@ class History:
 
 
 class Session:
-    def __init__(self, box: Devbox):
-        self.box = box
+    def __init__(self, target: Devbox | Preset):
+        self.target = target
+        self.box = None
         self.history = History()
         self.agent = self.turn = None
         self.conn = self.session_id = None
@@ -62,36 +64,52 @@ class Session:
         self.history.emit("state", state=state, **fields)
 
     def start(self):
-        self.status("starting")
+        if self.agent is not None:
+            return
+        self.status("provisioning" if isinstance(self.target, Preset) else "starting")
         self.agent = asyncio.create_task(self._run())
 
     async def _run(self):
         try:
-            cwd = await self.box.workdir()
-            async with (
-                self.box.inference(),
-                acp.spawn_agent_process(
-                    self,
-                    *self.box.command,
-                    env=os.environ,
-                    transport_kwargs={"stderr": None, "limit": 4 * 1024 * 1024},
-                ) as (conn, proc),
-            ):
-                async with asyncio.timeout(90):
-                    info = await conn.initialize(protocol_version=acp.PROTOCOL_VERSION)
-                    if info.protocol_version != acp.PROTOCOL_VERSION:
-                        raise ValueError("Unsupported ACP version")
-                    session = await conn.new_session(cwd=cwd, mcp_servers=[])
-                self.conn, self.session_id = conn, session.session_id
-                self.status("ready", agent=info.agent_info.name if info.agent_info else "Agent")
-                await proc.wait()
+            async with self.target.open() as box:
+                self.box = box
+                if self.state == "provisioning":
+                    self.status("starting")
+                try:
+                    await self._attach(box)
+                finally:
+                    # Stop serving the box before its gateway and guest go away.
+                    self.box = None
+                    self._closed()
+                    if self.turn:
+                        self.turn.cancel()
+                        await asyncio.gather(self.turn, return_exceptions=True)
         except Exception:
             log.exception("Agent connection failed")
         finally:
-            self.status("closed")
-            if self.turn:
-                self.turn.cancel()
-                await asyncio.gather(self.turn, return_exceptions=True)
+            self._closed()
+
+    def _closed(self):
+        if self.state != "closed":
+            fields = {"reason": "startup_failed"} if self.state in ("provisioning", "starting") else {}
+            self.status("closed", **fields)
+
+    async def _attach(self, box):
+        cwd = await box.workdir()
+        async with acp.spawn_agent_process(
+            self,
+            *box.command,
+            env=os.environ,
+            transport_kwargs={"stderr": None, "limit": 4 * 1024 * 1024},
+        ) as (conn, proc):
+            async with asyncio.timeout(90):
+                info = await conn.initialize(protocol_version=acp.PROTOCOL_VERSION)
+                if info.protocol_version != acp.PROTOCOL_VERSION:
+                    raise ValueError("Unsupported ACP version")
+                session = await conn.new_session(cwd=cwd, mcp_servers=[])
+            self.conn, self.session_id = conn, session.session_id
+            self.status("ready", agent=info.agent_info.name if info.agent_info else "Agent")
+            await proc.wait()
 
     async def request_permission(self, **kwargs):
         return RequestPermissionResponse(outcome=DeniedOutcome())
@@ -126,5 +144,7 @@ class Session:
 
     async def close(self):
         if self.agent:
-            self.agent.cancel()
+            if not self.agent.cancelling() and self.state != "closed":
+                self.agent.cancel()
             await asyncio.gather(self.agent, return_exceptions=True)
+            self._closed()

@@ -1,0 +1,14 @@
+[playground]
+title = "Pi playground"
+harness = "pi"
+inference = "scripted"
+network = "none"
+allow_root = false
+retain_files = false
+
+[reports]
+title = "Pi reports"
+harness = "pi"
+inference = "scripted"
+network = "none"
+retain_files = true

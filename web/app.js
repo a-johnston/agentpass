@@ -16,7 +16,7 @@ function controls() {
   $('files').hidden = $('panel').hidden && !['ready', 'busy'].includes(state);
   $('status').classList.toggle('live', online && state !== 'closed');
   $('status').textContent = !online ? 'Reconnecting…' :
-    ({ starting: 'Connecting…', ready: 'Connected', busy: 'Working…', closed: 'Disconnected' })[state];
+    ({ provisioning: 'Preparing workspace…', starting: 'Connecting…', ready: 'Connected', busy: 'Working…', closed: 'Disconnected' })[state];
 }
 
 async function connect() {
@@ -40,7 +40,12 @@ async function connect() {
           state = event.state;
           if (event.agent) $('agent').textContent = event.agent;
           controls();
-          if (state === 'closed') { feedback('Agent disconnected. Ask the host for a new invitation.'); return; }
+          if (state === 'closed') {
+            feedback(event.reason === 'startup_failed'
+              ? 'The agent could not start. Ask the host to check the setup and send a new invitation.'
+              : 'Agent disconnected. Ask the host for a new invitation.');
+            return;
+          }
           if (state === 'ready') refresh();
         }
       }

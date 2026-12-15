@@ -1,6 +1,6 @@
 # Agentpass
 
-Share one conversation with an existing Devbox agent. A static page connects to a foreground ACP client. There is no account, daemon, tunnel integration or inference credential in the browser.
+Share one conversation with a Devbox agent. Attach to a dedicated existing instance or create a fresh offline Pi workspace when the recipient clicks **Start session**. A static page connects to a foreground ACP client. There is no account, daemon, tunnel integration or inference credential in the browser.
 
 **Development preview, not a sandbox.** Use only a dedicated, guest-safe instance and trusted testers. Giving someone this link can give them code execution with the files, credentials and network access of that instance. `--no-project` alone does not disable Devbox's shared login. Do not point this at your personal development environment.
 
@@ -18,6 +18,32 @@ uv run python dev/demo.py
 ```
 
 Open the link printed on stdout. Click **Start session**. Try `hello`, `slow` (stop or reload during the reply), and `error`. This local fixture speaks ACP over stdio but never executes tools. It mirrors uploaded bytes into the Outbox in memory for testing downloads. Stop with Ctrl+C.
+
+## Offer an on-demand workspace
+
+With a running container engine and a Devbox CLI supporting `new --network none`, `--private-config`, `--retain-files` and `files` on `PATH`, try:
+
+```sh
+uv run agentpass --preset playground --config dev/presets.toml
+```
+
+Press Enter for a local link. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. The current presets run **real Pi with a scripted model**, not a general-purpose LLM.
+
+Give each environment a TOML table. `--preset NAME` selects one table in `--config FILE` or, by default, `$XDG_CONFIG_HOME/agentpass/presets.toml` (`~/.config/agentpass/presets.toml`). Example:
+
+```toml
+[playground]
+title = "Pi playground"
+harness = "pi"
+inference = "scripted"
+network = "none"
+allow_root = false
+retain_files = false
+```
+
+`harness`, `inference` and `network` are required and only the values shown are supported. The title defaults to the table name; both booleans default to false. `allow_root = true` explicitly requests guest sudo, reducing isolation; use only on a dedicated runner. `retain_files = true` keeps the Inbox and Outbox after removal (see the `reports` example). The browser cannot select a different policy. Unknown fields, project paths, repositories, credentials and network fallbacks are not accepted. Extra `--detail` labels cannot override preset facts.
+
+Ctrl+C closes the gateway and removes the managed container, **not** its saved Devbox state. If creation is underway, the launcher waits for its ID to remove it. A failed start uses up the invitation; check stderr and issue a new link. After a forced kill or failed removal, use `devbox ls` and confirm the ID before `devbox rm ID`. Automatic crash reconciliation is not yet supported.
 
 ## Share an existing instance
 
@@ -43,17 +69,17 @@ The Files pane exchanges regular files up to 16 MiB each. Inbox uploads show tra
 
 ## Test real Pi against scripted inference
 
-With a running container engine and a Devbox CLI supporting `files`, `new --network none`, `--private-config DIR` and `--retain-files` on `PATH`, run:
+The local shortcut for the `playground` preset skips the stdin prompt:
 
 ```sh
 uv run python -m dev.pi_fixture
 ```
 
-The fixture runs `devbox new pi --no-project --network none --private-config dev/pi-config --acp --json`. It requires Devbox to confirm loopback-only networking before starting the mock model or printing an invitation. There is no fallback to the default network. The guest cannot access the internet, LAN or host over IP. Preparing the image on the host may still require internet access.
+On redemption, Agentpass runs `devbox new pi --no-project --network none --private-config DIR --acp --json` with the packaged `src/agentpass/pi-config` seed. It requires Devbox to confirm loopback-only networking before starting the mock model or attaching ACP. There is no fallback to the default network. The guest cannot access the internet, LAN or host over IP. Preparing the image on the host may still require internet access.
 
-**Start session** starts a scripted Chat Completions server on a random host loopback port and a small adapter at `127.0.0.1:8099` **inside** the guest. Pi uses `dev/pi-config` with a dummy key. The adapter sends request bodies over a dedicated `devbox exec` stdio pipe, separate from ACP and file transfers. No host port is reachable from the guest over IP.
+A scripted Chat Completions server runs on a random host loopback port and a small adapter listens at `127.0.0.1:8099` **inside** the guest. Pi uses a dummy key. The adapter sends request bodies over a dedicated `devbox exec` stdio pipe, separate from ACP and file transfers. No host port is reachable from the guest over IP.
 
-The host gateway checks each request, maps `mock-1` to the one upstream preset and adds a fresh host-only bearer key. It allows streaming text and function calls, not media, arbitrary backend options or model switching. Any process inside the guest can use the allocation while the pipe is open. **Stop** cancels the turn; closing the browser does not. The gateway closes with the session. No provider account, desktop inference server, project mount or shared login is needed. This is a development fixture, not a way to configure an existing `agentpass --instance`.
+The host gateway checks each request, maps `mock-1` to the one upstream preset and adds a fresh host-only bearer key. It allows streaming text and function calls, not media, arbitrary backend options or model switching. Any process inside the guest can use the allocation while the pipe is open. **Stop** cancels the turn; closing the browser does not. The gateway closes with the session. No provider account, desktop inference server, project mount or shared login is needed. Presets do not change how `agentpass --instance` works.
 
 Keep the link local. Upload `note.txt` and send **multi**: the fixture requests a real `read`, then a real `write` to `/devbox/outbox/report.txt`. Other exact prompts: `read`, `write`, `bash` (runs `pwd`), `long`, `slow`, `think`, `error`; otherwise text is echoed. Reasoning visibility depends on the harness. Ctrl+C removes only this fixture's container. Devbox retains the workspace and transcript for separate `devbox cleanup`; Inbox and Outbox disappear on removal unless you opt in with `uv run python -m dev.pi_fixture --retain-files`. To recover retained files after removal, the operator can run `devbox files ID --saved` and `devbox files ID --saved --get=report.txt > recovered.txt`. Normal `agentpass --instance` never owns a container or changes its retention policy.
 

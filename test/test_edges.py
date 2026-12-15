@@ -9,7 +9,7 @@ import pytest
 from agentpass import cli, devbox, guest_files
 from agentpass.devbox import capture
 from agentpass.links import invitation, web_url
-from dev.mock_server import script
+from agentpass.scripted import script
 
 
 def test_stdio(monkeypatch):

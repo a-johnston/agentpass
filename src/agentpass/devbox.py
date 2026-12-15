@@ -2,17 +2,30 @@
 
 import asyncio
 import json
-from contextlib import nullcontext
+import logging
+import re
+import sys
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 
 from . import guest_files
 
+log = logging.getLogger(__name__)
 
-async def capture(*command: str, data: bytes = b"", limit: int = 4096) -> bytes:
+
+async def capture(
+    *command: str,
+    data: bytes = b"",
+    limit: int = 4096,
+    timeout: float | None = 30,
+    start_new_session: bool = False,
+) -> bytes:
     pipe = asyncio.subprocess.PIPE
-    proc = await asyncio.create_subprocess_exec(*command, stdin=pipe, stdout=pipe)
+    proc = await asyncio.create_subprocess_exec(
+        *command, stdin=pipe, stdout=pipe, start_new_session=start_new_session
+    )
     try:
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(timeout):
             proc.stdin.write(data)
             await proc.stdin.drain()
             proc.stdin.close()
@@ -60,9 +73,13 @@ class Devbox:
     def command(self):
         return ("devbox", "attach", "--acp", self.instance)
 
-    def inference(self):
-        """Existing instances already have a provider. No gateway or guest changes."""
-        return nullcontext()
+    @property
+    def title(self):
+        return self.instance
+
+    def open(self):
+        """Operator-owned instances need neither provisioning nor removal."""
+        return nullcontext(self)
 
     async def workdir(self):
         value = await capture("devbox", "exec", self.instance, "pwd")
@@ -84,3 +101,65 @@ class Devbox:
         if action == "put" and len(data) <= guest_files.MAX_BYTES:
             return await capture(*command, f"--put={name}", data=data, limit=0)
         raise ValueError("Invalid file operation or size")
+
+
+async def _create_pi(config, retain_files, allow_root):
+    # Initial image preparation can exceed the usual exec timeout. Keep the
+    # command out of the terminal's Ctrl+C group so we can collect its ID.
+    raw = await capture(
+        "devbox",
+        "new",
+        "pi",
+        "--acp",
+        "--json",
+        "--no-project",
+        "--network",
+        "none",
+        "--private-config",
+        str(config),
+        *(["--retain-files"] if retain_files else []),
+        *(["--allow-root"] if allow_root else []),
+        timeout=None,
+        start_new_session=True,
+    )
+    created = json.loads(raw)
+    instance = created.get("id") if isinstance(created, dict) else None
+    if not isinstance(instance, str) or not re.fullmatch(r"devbox-[a-z0-9]+", instance):
+        raise RuntimeError("No full instance ID from devbox new; check devbox ls before removing anything")
+    return created
+
+
+async def _remove(instance):
+    try:
+        await capture("devbox", "rm", instance, start_new_session=True, timeout=90)
+    except Exception:
+        log.exception("Could not remove managed %s; check devbox ls and run devbox rm %s", instance, instance)
+        raise
+    print(f"Removed {instance}. Saved instance state retained.", file=sys.stderr)
+
+
+@asynccontextmanager
+async def scratch_pi(config, *, retain_files=False, allow_root=False):
+    """Own only the full ID returned by this launch, including on late cancellation."""
+    creating = asyncio.create_task(_create_pi(config, retain_files, allow_root))
+    created = None
+    try:
+        try:
+            created = await asyncio.shield(creating)
+        except asyncio.CancelledError:
+            log.warning("Waiting for Devbox creation to finish so the new guest can be removed")
+            created = await creating
+            raise
+        if created.get("network") != "none":
+            raise RuntimeError("Devbox did not confirm loopback-only networking")
+        if created.get("harness") != "pi" or "repo" in created or created.get("workdir") != "/workspace":
+            raise RuntimeError("Devbox did not confirm a Pi scratch workspace")
+        yield Devbox(created["id"])
+    finally:
+        if created is not None:
+            removing = asyncio.create_task(_remove(created["id"]))
+            try:
+                await asyncio.shield(removing)
+            except asyncio.CancelledError:
+                await removing
+                raise

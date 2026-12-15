@@ -14,7 +14,7 @@ Exit test: open one link, explicitly connect, upload a note, ask the agent to re
 
 ## 2. Make Devbox provisionable
 
-1. **Instance configuration.** `devbox new --private-config DIR` seeds allowlisted harness files without consulting the personal template, sharing credential directories or forwarding secrets. Use `dev/pi-config` and a guest-loopback adapter to prove the flow with real Pi. The launcher stays independent of the provider's config format.
+1. **Instance configuration.** `devbox new --private-config DIR` seeds allowlisted harness files without consulting the personal template, sharing credential directories or forwarding secrets. Use `src/agentpass/pi-config` and a guest-loopback adapter to prove the flow with real Pi. The launcher stays independent of the provider's config format.
 2. **Repository inputs.** `devbox new --repo OWNER/REPO` clones public GitHub repositories in the guest, separately from host paths and build policy. The resolved revision is saved without interpreting the remote manifest.
 3. **File exchange and recovery.** Agentpass uses live `devbox files` operations. `new --retain-files` keeps Inbox and Outbox alongside the saved workspace and conversations. The operator can recover files with `devbox files ID --saved` until explicit cleanup. The Pi ACP adapter still cannot load a prior ACP session.
 4. **Isolation.** The Pi fixture now requires Devbox `--network none` and checks the actual guest interfaces in the browser test. Run Devbox's `uv run python -m tests.verify_network` on the rootless Podman runner before deployment. Private configuration alone is not isolation. Restricted public web access remains a [separate proposal](design.md#optional-public-web-access).
@@ -23,7 +23,9 @@ Exit test: open one link, explicitly connect, upload a note, ask the agent to re
 
 The Pi fixture runs the [offline inference gateway](design.md#inference-while-offline) with a scripted, authenticated upstream outside the guest. Use `uv run --with playwright python -m dev.smoke --pi` to exercise streaming, tools, cancellation, grant revocation and rejection of unauthorized requests without a GPU. Real PC bridge integration and testing are still pending.
 
-Support a named operator-defined preset as an alternative to an existing instance. Show an optional public GitHub repository input only when permitted. Provision on explicit start, not inspection. Configure the model gateway and guest policy before starting untrusted code. Stream progress, handle startup failures, stop owned instances on shutdown and reconcile abandoned instances at next launch. Separate retained-data cleanup from stopping. Test a private two-machine deployment with the inference host offline, busy and available.
+`agentpass --preset NAME [--config FILE]` provisions offline Pi on redemption. The launcher reports preparation and ACP startup separately, keeps the invitation spent on failure, and removes the owned guest on shutdown without deleting saved state. `--instance` continues to attach without assuming ownership.
+
+Remaining: support a protected real bridge, test the inference host offline, busy and available, and reconcile abandoned instances after a crash without deleting reused or unrelated IDs. Offer recipient-selected public GitHub repositories only once restricted web egress can be enforced before cloning.
 
 ## 4. Optional browser integration
 
