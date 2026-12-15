@@ -1,4 +1,4 @@
-"""Run the local web client with real Devbox/Pi, replacing only inference."""
+"""Run the local web client with real Pi and scripted inference in a loopback-only Devbox."""
 
 import argparse
 import json
@@ -25,13 +25,18 @@ def scratch_pi(*, retain_files=False):
             "--acp",
             "--json",
             "--no-project",
+            "--network",
+            "none",
             *(["--retain-files"] if retain_files else []),
             "--private-config",
             str(HERE / "pi-config"),
         ]
     )
-    instance = json.loads(info)["id"]
+    created = json.loads(info)
+    instance = created["id"]
     try:
+        if created.get("network") != "none":
+            raise RuntimeError("Devbox did not confirm loopback-only networking")
         # Run the model inside the guest, with no host listener and no inbox clutter.
         with (
             (HERE / "mock_server.py").open("rb") as script,
@@ -49,7 +54,7 @@ def scratch_pi(*, retain_files=False):
                         "Harness": "Pi",
                         "Model": "Dummy (mock-1)",
                         "Root access": "Disabled",
-                        "Internet access": "Allowed",
+                        "Internet access": "Disabled",
                     },
                 )
             finally:

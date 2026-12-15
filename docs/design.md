@@ -24,8 +24,32 @@ static page ── HTTPS, bearer auth ── foreground Agentpass ── ACP std
 4. Expose **Inbox** (drop or choose files) and **Outbox** (refresh and download) in a collapsible pane. Transfer bounded regular files only, no globs, directory traversal, symlinks or inline execution. Uploading does not send a prompt. The agent can link to a PR like any other URL. Interactive widgets belong to the conversation, not the outbox; defer them.
 5. Ctrl+C closes the ACP connection and invalidates both credentials. Never remove an operator-supplied instance. Future managed instances stop with the launcher; cleanup of retained work is explicit. No idle or duration timer. A browser reconnect is not ACP session restoration after a process restart.
 
-## Later deployment
+## Networking and inference
 
-The home server can run the trusted launcher in an LXC, with Devbox and rootless Podman in a separate disposable VM. Don't treat a root-enabled shared-kernel container as a VM. Apply network restrictions outside the guest: allow public internet and controlled DNS, deny private/management networks, other guests and host services (including IPv6 and indirect routes), with one exception for a narrow inference gateway. Verify isolation and resource limits before admitting untrusted work; isolate mutually untrusted users from one another. Internet access also allows exfiltration.
+**Today:** the Pi development fixture uses `devbox new --network none` and a scripted model on guest loopback. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
 
-The gateway supplies a single model definition and constrains the actual request, not just the config file. It injects the PC's credential only on the trusted hop to `llm-launcher --bridge`. Keep per-session inference grants separate from invitations. No general proxy, raw provider access, or PC management API. First inference starts the selected preset; queueing and multi-slot support stay with llm-launcher. A common key library can wait until there are persistent grants to manage.
+**Proposed deployment:** keep model access independent of internet access. Run foreground Agentpass in a trusted LXC, and Devbox with rootless Podman in a disposable runner VM. Start with one active invitation per runner. Guest root is not a separate kernel boundary. Agentpass initiates the authenticated runner connection; do not expose the runner's management interface to the guest.
+
+```text
+Guest Pi → 127.0.0.1:8099 → guest adapter ═ separate Devbox exec stdio ═ Agentpass gateway → PC bridge
+Guest tools → optional filtered web egress → public destinations only
+```
+
+### Inference while offline
+
+Keep the guest at `--network none`. On explicit start, create the instance with `--acp --json` and a private seed containing one local model alias, not an upstream key. Start a loopback adapter through a **separate**, long-lived `devbox exec` before attaching ACP. As with the mock server, no host port needs to be reachable. Unlike the mock server, this adapter exchanges bounded request and streaming response frames over stdin/stdout. Never multiplex these bytes into ACP or offer arbitrary forwarding.
+
+The adapter and every byte from it are untrusted. The trusted gateway runs in the foreground launcher. Bind the grant to that one live stream and operator-selected preset; no reusable inference token goes into the guest, browser or saved home. Any process in the guest can use its allocation. Enforce these rules on the trusted side:
+
+- Accept only Chat Completions for the configured alias. Validate text messages, tool definitions/calls/results and supported generation options. Reject remote media, arbitrary backend options, unknown operations and model changes. Serve any required model metadata locally, not from the upstream catalog.
+- Construct a fresh request to the fixed `llm-launcher --bridge` endpoint over a protected connection. Substitute the actual preset and inject the bridge credential here only. Do not forward client headers, URLs, credentials, redirects or upstream diagnostic bodies.
+- Limit frame and request sizes, token budgets and concurrency. Stream responses with backpressure; cancel on disconnect or stop. Allow for cold model startup, surface busy (409) and unavailable (503) separately, and never silently switch presets. Request limits are not session timeouts.
+- Revoke the grant and cancel outstanding inference before stopping the owned guest. A broken stream cannot acquire a fresh grant. A browser reconnect alone does not provision anything.
+
+### Optional public web access
+
+For repositories and package installation, propose a separate **web-only** profile, not unrestricted internet. Keep inference on the same stdio path; the guest never needs an IP route to the PC. Use a dedicated runner network with default-deny filtering outside the guest. Block runner-local destinations at the VM as well: rootless networking can translate host aliases locally without crossing the perimeter firewall.
+
+Permit only controlled DNS and outbound TCP 80/443 to public IPv4 destinations initially. Enforce the policy on actual destinations, including after address translation; hostnames alone do not cover redirects or DNS changes. Deny non-public ranges, metadata, other guests, management and overlay networks, and operator-owned addresses including public aliases and hairpin routes. Disable IPv6 until equivalent filtering is verified. No guest-controlled firewall, proxy settings or network names as a security boundary. Public access still permits data exfiltration.
+
+Install and verify the policy **before** Devbox runs any clone or guest setup, and keep it in force through teardown. If enforcement is absent, reject the launch, never fall back to `default`. Keep `--repo` unavailable offline. Before advertising web access, test on the deployment engine as the agent and with guest sudo: public GitHub and package downloads must work, controlled host/LAN/peer test listeners and direct bridge access must not, and policy failure must prevent provisioning.

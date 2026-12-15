@@ -25,6 +25,18 @@ async def main(box):
     token = secrets.token_urlsafe(16)
     session = Session(box)
     real_pi = not isinstance(box, Demo)
+    if real_pi:
+        interfaces = await capture(
+            "devbox",
+            "exec",
+            box.instance,
+            "python3",
+            "-I",
+            "-c",
+            "import socket; print(*(name for _, name in socket.if_nameindex()))",
+        )
+        assert interfaces.split() == [b"lo"], interfaces
+        print("Verified guest loopback is the only interface.", flush=True)
     async with TestServer(site) as pages, async_playwright() as engine:
         origin = str(pages.make_url("/").origin())
         api = application(session, token, origin)
@@ -56,6 +68,9 @@ async def main(box):
             await expect(page.locator("#details")).to_contain_text("Dummy")
             if real_pi:
                 await expect(page.locator("#details")).to_contain_text("Ubuntu")
+                await expect(page.locator("#details dt:has-text('Internet access') + dd")).to_have_text(
+                    "Disabled"
+                )
             await page.click("#start")
             await expect(page.locator("#send")).to_be_enabled(timeout=60000 if real_pi else 5000)
             session_url = page.url
