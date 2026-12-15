@@ -13,7 +13,8 @@ from .session import Session
 STATIC = Path(__file__).with_name("static")
 
 
-def application(session: Session, invite: str, origin: str):
+def application(session: Session, invite: str, origins):
+    allowed = {origins} if isinstance(origins, str) else frozenset(origins)
     key = None
     transfer = asyncio.Lock()
 
@@ -21,7 +22,8 @@ def application(session: Session, invite: str, origin: str):
     async def access(request, handler):
         if not request.path.startswith("/api/"):
             return await handler(request)
-        if request.headers.get("Origin", origin) != origin:
+        origin = request.headers.get("Origin")
+        if origin is not None and "*" not in allowed and origin not in allowed:
             raise web.HTTPForbidden()
         if request.method == "OPTIONS":
             return web.Response(status=204)
@@ -35,11 +37,15 @@ def application(session: Session, invite: str, origin: str):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         if request.path.startswith("/api/"):
+            origin = request.headers.get("Origin")
+            if "*" in allowed:
+                response.headers["Access-Control-Allow-Origin"] = "*"
+            elif origin in allowed:
+                response.headers["Access-Control-Allow-Origin"] = origin
             response.headers.update(
                 {
                     "Cache-Control": "no-store",
                     "Vary": "Origin",
-                    "Access-Control-Allow-Origin": origin,
                     "Access-Control-Allow-Headers": "Authorization, Content-Type",
                     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
                     "X-Accel-Buffering": "no",

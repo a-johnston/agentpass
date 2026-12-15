@@ -13,4 +13,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retain-files", action="store_true", help="Keep Inbox and Outbox after removal")
     preset = load("reports" if parser.parse_args().retain_files else "playground", PRESETS)
-    serve(preset, 8092, "http://127.0.0.1:8092/", "http://127.0.0.1:8092")
+    serve(preset, 8092)

@@ -17,11 +17,31 @@
     <button id="files" hidden aria-controls="panel" aria-expanded="false">Files</button>
   </header>
   <main id="welcome">
-    <section class="card">
+    <form id="setup" class="card" autocomplete="off" hidden>
+      <h1>Share an agent</h1>
+      <p>Create a single-use link without starting a session.</p>
+      <label for="server-url">Server URL</label>
+      <input id="server-url" type="url" placeholder="https://your-server.example" spellcheck="false" autocapitalize="none" required>
+      <label for="invite-key">Invitation key</label>
+      <input id="invite-key" type="password" placeholder="From the Agentpass terminal" spellcheck="false" autocapitalize="none" required>
+      <p id="check-error" role="alert"></p>
+      <label for="share-link">Invitation link</label>
+      <div class="row">
+        <input id="share-link" readonly placeholder="Not yet verified" spellcheck="false">
+        <button id="copy-link" type="button" class="primary" disabled>Copy</button>
+      </div>
+      <p id="copy-note" role="status"></p>
+      <section id="preview" aria-labelledby="preview-title" hidden>
+        <div class="eyebrow">Invitation preview</div>
+        <h2 id="preview-title"></h2>
+        <dl id="preview-details" class="details"></dl>
+      </section>
+    </form>
+    <section id="invitation" class="card" hidden>
       <div class="eyebrow">Session invitation</div>
       <h1 id="title">Connect to an agent</h1>
       <p id="intro">Checking the link…</p>
-      <dl id="details" hidden></dl>
+      <dl id="details" class="details" hidden></dl>
       <p id="address"></p>
       <button id="start" class="primary" hidden>Start session <span>→</span></button>
     </section>

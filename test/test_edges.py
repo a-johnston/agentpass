@@ -1,8 +1,7 @@
 import base64
 import json
 import sys
-from io import StringIO
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -12,15 +11,59 @@ from agentpass.links import invitation, web_url
 from agentpass.scripted import script
 
 
-def test_stdio(monkeypatch):
-    monkeypatch.setattr(sys, "stdin", StringIO("https://AGENT.example:443/\n"))
-    out = []
-    monkeypatch.setattr(cli, "serve", lambda *args: out.append(args))
+def test_cli_without_stdin(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", None)
+    serve = Mock()
+    monkeypatch.setattr(cli, "serve", serve)
     monkeypatch.setattr(cli, "describe", AsyncMock(return_value={"Harness": "Pi"}))
-    cli.main(["--instance", "blue", "--frontend", "https://pages.example/app/", "--detail", "Model=Mock"])
-    box, port, frontend, backend = out[0]
-    assert (box.instance, port, backend) == ("blue", 8092, "https://agent.example")
+    cli.main(
+        [
+            "--instance",
+            "blue",
+            "--cors-origin",
+            "https://PAGES.example:443/",
+            "--cors-origin",
+            "https://other.example",
+            "--detail",
+            "Model=Mock",
+        ]
+    )
+    box, port, origins = serve.call_args.args
+    assert (box.instance, port) == ("blue", 8092)
+    assert origins == {"https://pages.example", "https://other.example"}
     assert box.details == {"Harness": "Pi", "Model": "Mock"}
+    cli.main(["--instance", "blue", "--cors-origin", "*"])
+    assert serve.call_args.args[-1] == {"*"}
+    for values in (
+        ["https://host/app/"],
+        ["http://example.org"],
+        ["https://*.example"],
+        ["*", "https://host"],
+    ):
+        with pytest.raises(SystemExit, match="2"):
+            cli.main(["--instance", "blue", *[f"--cors-origin={v}" for v in values]])
+    assert serve.call_count == 2
+
+
+@pytest.mark.parametrize("bundled", [True, False])
+def test_listening_output(monkeypatch, tmp_path, capsys, bundled):
+    monkeypatch.setattr(cli, "STATIC", tmp_path)
+    if bundled:
+        (tmp_path / "index.html").touch()
+    app = Mock()
+    monkeypatch.setattr(cli, "application", app)
+    monkeypatch.setattr(cli.web, "run_app", lambda app, **kwargs: kwargs["print"]("listening"))
+    cli.serve(devbox.Devbox("blue"), 8123, {"https://site.example"})
+    _, token, origins = app.call_args.args
+    assert origins == {"http://localhost:8123", "http://127.0.0.1:8123", "https://site.example"}
+    output = capsys.readouterr()
+    assert len(token) == 22 and token not in output.err and "127.0.0.1:8123" in output.err
+    assert output.out.splitlines() == ([f"http://127.0.0.1:8123/#i.{token}", token] if bundled else [token])
+
+
+def test_invitation_formats():
+    frontend = "https://pages.example/app/"
+    backend = "https://agent.example"
     token = "-" * 22
     url = invitation(frontend, backend, token)
     page, fragment = url.split("#")

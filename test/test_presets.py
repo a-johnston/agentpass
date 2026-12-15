@@ -2,7 +2,6 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
-from io import StringIO
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -29,10 +28,10 @@ def test_preset_cli_reads_local_policy_only(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "describe", AsyncMock(side_effect=AssertionError))
     serve = Mock()
     monkeypatch.setattr(cli, "serve", serve)
-    monkeypatch.setattr(sys, "stdin", StringIO("https://api.example.org\n"))
+    monkeypatch.setattr(sys, "stdin", None)
     cli.main(["--preset", "lab", "--detail", "Host=Example"])
-    preset, port, frontend, backend = serve.call_args.args
-    assert (port, frontend, backend) == (8092, "https://api.example.org/", "https://api.example.org")
+    preset, port, origins = serve.call_args.args
+    assert (port, origins) == (8092, set())
     assert preset.title == "Lab" and preset.retain_files and not preset.allow_root
     assert preset.details["Host"] == "Example" and preset.details["Internet access"] == "Disabled"
     assert capsys.readouterr().out == ""

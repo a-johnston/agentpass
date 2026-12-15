@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 
-const out = 'src/agentpass/static';
+const out = process.argv.includes('--pages') ? 'dist/site' : 'src/agentpass/static';
 await rm(out, { recursive: true, force: true });
 await mkdir(`${out}/licenses`, { recursive: true });
 await copyFile('LICENSE', `${out}/licenses/agentpass.txt`);

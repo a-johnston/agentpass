@@ -4,9 +4,9 @@ Each checkpoint should work independently. No changes to Guestpass, Devbox or th
 
 ## 1. Share an existing Devbox
 
-1. **Launcher and invitation.** Package a foreground CLI; separate stderr diagnostics, stdin origin and stdout link. Implement read-only inspection, atomic redemption, session-only authorization and explicit frontend origin checks. Test no agent process on link inspection, invalid credentials, contention and lost replies.
+1. **Launcher and invitation.** Package a foreground CLI; separate stderr diagnostics from the local link and invitation key on stdout. Implement read-only inspection, atomic redemption, session-only authorization and explicit frontend origin checks. Test no agent process on link inspection, invalid credentials, contention and lost replies.
 2. **Conversation.** Drive `devbox attach --acp` over stdio. Keep ACP updates in a bounded event log owned by the launcher. Implement prompt, cancel and replay with sequence numbers. Test a scripted agent subprocess including errors, slow turns, busy conflicts, cancellation and reconnect without a second prompt.
-3. **Static browser.** Launch screen, sanitized Markdown, collapsible thoughts and tool details, composer, stop and reconnect. Support narrow screens and a separately hosted frontend. Verify against a local fixture, with no model or tunnel.
+3. **Static browser.** Launch screen, sanitized Markdown, collapsible thoughts and tool details, composer, stop and reconnect. Support narrow screens and a separately deployable static frontend with read-only link verification. Verify against a local fixture, with no model or tunnel.
 4. **Files.** Add a collapsible Inbox / Outbox. Limit size, filenames and scope at the server. Test binary round trips, collisions, missing files, symlinks and invalid paths.
 5. **Laptop integration.** Run real Pi inside a disposable scratch Devbox. Use scripted Chat Completions instead of a GPU backend. Exercise the browser → launcher → ACP → harness → inference path and back, including real guest tools. Reserve live inference and public tunnel testing for a suitable environment.
 

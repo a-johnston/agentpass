@@ -43,4 +43,4 @@ class Demo(Devbox):
 
 
 if __name__ == "__main__":
-    serve(Demo(), 8092, "http://127.0.0.1:8092/", "http://127.0.0.1:8092")
+    serve(Demo(), 8092)

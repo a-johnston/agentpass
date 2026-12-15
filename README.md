@@ -19,6 +19,30 @@ uv run python dev/demo.py
 
 Open the link printed on stdout. Click **Start session**. Try `hello`, `slow` (stop or reload during the reply), and `error`. This local fixture speaks ACP over stdio but never executes tools. It mirrors uploaded bytes into the Outbox in memory for testing downloads. Stop with Ctrl+C.
 
+## Share through a static site
+
+The launcher allocates the invitation. The static page turns it into a link after you know the server's public address. You can start the backend before setting up a reverse proxy.
+
+1. Start Agentpass, allowing the **origin of your static page**. For `https://you.github.io/agentpass/`, use `https://you.github.io` (no path):
+
+   ```sh
+   uv run agentpass --preset playground --config dev/presets.toml --cors-origin https://you.github.io
+   ```
+
+2. Leave that process running. Point your HTTPS reverse proxy at `http://127.0.0.1:8092` (or the port chosen with `--port`). It must forward `/api/` including `OPTIONS`, `Authorization` and streaming responses.
+3. Open the static page without a fragment. Enter the **Server URL** (the public HTTPS origin of the proxy, without `/api`) and the **Invitation key** printed by Agentpass. Never enter a model provider key here. The page automatically checks the invitation against that server and shows the environment below the form. Verification does **not** claim the invitation or create a guest.
+4. Copy the verified **Invitation link** and send it privately. Only **Start session** on the recipient's page redeems it. The local link and any links built with the same key share one invitation.
+
+The CLI does not read stdin. It prints the loopback invitation URL when the bundled page is available, then the bare key on its own line. Labels and diagnostics go to stderr. Keep stdout private.
+
+With no `--cors-origin`, only the local page origins are allowed in browsers. Repeat `--cors-origin` for multiple trusted sites or use `--cors-origin '*'` alone to allow any origin. If you serve the bundled page and API through the same HTTPS proxy, allow its public origin too. Bearer authentication is always required. Use a trusted, preferably dedicated site: scripts on that origin can access the key and session URL. The URL fragment is encoded, not encrypted.
+
+### GitHub Pages
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The [Pages workflow](.github/workflows/pages.yml) runs on pushes to `main` that change the frontend, JS tests, npm manifests, license or workflow itself. You can also run it manually. Backend-only changes do not redeploy the page.
+
+For other static hosts, run `npm ci && npm run build:pages` and publish **only `dist/site/`**. No Python, API endpoint or key is needed to build the site. `npm run build` produces the same files under `src/agentpass/static/` for local serving and Python packaging. Neither generated directory is checked in.
+
 ## Offer an on-demand workspace
 
 With a running container engine and a Devbox CLI supporting `new --network none`, `--private-config`, `--retain-files` and `files` on `PATH`, try:
@@ -27,7 +51,7 @@ With a running container engine and a Devbox CLI supporting `new --network none`
 uv run agentpass --preset playground --config dev/presets.toml
 ```
 
-Press Enter for a local link. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. The example presets use **real Pi with a scripted model**. To connect a real model, see [Use a desktop bridge](#use-a-desktop-bridge).
+Open the printed local link to try it on the same computer. Creating or inspecting the invitation does **not** run Devbox. **Start session** claims the invitation, prepares one offline scratch guest, opens the inference gateway and connects Pi. A reload during setup rejoins the same session. The example presets use **real Pi with a scripted model**. To connect a real model, see [Use a desktop bridge](#use-a-desktop-bridge).
 
 Give each environment a TOML table. `--preset NAME` selects one table in `--config FILE` or, by default, `$XDG_CONFIG_HOME/agentpass/presets.toml` (`~/.config/agentpass/presets.toml`). Example:
 
@@ -97,13 +121,7 @@ Agentpass still requests Devbox `--network none`. Disabling the proxy in the gue
 uv run agentpass --instance blue
 ```
 
-`blue` is an example: supply the ID of an already running, configured instance with an ACP harness. Use a Devbox CLI with `devbox files` support. Live file transfers need `python3` in the guest (included in current Devbox runtime images). Enter a backend origin on stdin, or press Enter / supply EOF for `http://127.0.0.1:8092`. Use `--port` to change the loopback port. With the local build, the same server serves both the page and the API. A separate static host can serve the contents of `src/agentpass/static/` unchanged:
-
-```sh
-printf '%s\n' https://tunnel.example.org | uv run agentpass --instance blue --frontend https://pages.example.org/agentpass/
-```
-
-The two URLs have different jobs. The line on stdin tells the browser **where the API is**. Set up that mapping externally to the chosen local port. `--frontend` selects **where the static page is** and determines the one allowed browser origin. Only HTTPS or loopback HTTP is accepted. Use a trusted, preferably dedicated page origin; scripts on that origin can access the invitation and session. The launcher prints just the share link to stdout, and diagnostics to stderr. Keep stdout private. The fragment is encoded, not encrypted.
+`blue` is an example: supply the ID of an already running, configured instance with an ACP harness. Use a Devbox CLI with `devbox files` support. Live file transfers need `python3` in the guest (included in current Devbox runtime images). The same [static sharing workflow](#share-through-a-static-site) works with `--instance`.
 
 At startup the CLI looks up the existing guest's OS and harness. Add optional public labels such as `--detail 'Model=Local model' --detail 'Internet access=Allowed'` for facts Devbox doesn't advertise. These are display labels, not policy controls. The launcher doesn't read model credentials or probe network access.
 
@@ -115,7 +133,7 @@ The Files pane exchanges regular files up to 16 MiB each. Inbox uploads show tra
 
 ## Test real Pi against scripted inference
 
-The local shortcut for the `playground` preset skips the stdin prompt:
+Local shortcut for the `playground` preset:
 
 ```sh
 uv run python -m dev.pi_fixture

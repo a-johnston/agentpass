@@ -2,7 +2,6 @@ import argparse
 import asyncio
 import secrets
 import sys
-from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -13,14 +12,21 @@ from .server import STATIC, application
 from .session import Session
 
 
-def serve(target, port, frontend, backend):
+def serve(target, port, cors_origins=()):
     token = secrets.token_urlsafe(16)  # 128 random bits, 22 URL-safe characters
-    url = urlsplit(frontend)
-    app = application(Session(target), token, f"{url.scheme}://{url.netloc}")
+    local = web_url(f"http://127.0.0.1:{port}", origin_only=True)
+    origins = {local, web_url(f"http://localhost:{port}", origin_only=True), *cors_origins}
+    app = application(Session(target), token, origins)
 
     def listening(_):
-        print(f"Listening on 127.0.0.1:{port}. Keep this link private. Ctrl+C to stop.", file=sys.stderr)
-        print(invitation(frontend, backend, token), flush=True)
+        print(f"Listening on {local}. Keep the invitation private. Ctrl+C to stop.", file=sys.stderr)
+        if (STATIC / "index.html").is_file():
+            print("Local invitation:", file=sys.stderr)
+            print(invitation(local + "/", local, token), flush=True)
+        else:
+            print("No bundled page. Use a hosted frontend or build with npm run build.", file=sys.stderr)
+        print("Invitation key:", file=sys.stderr)
+        print(token, flush=True)
 
     web.run_app(
         app,
@@ -35,7 +41,7 @@ def serve(target, port, frontend, backend):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Share a dedicated Devbox agent. Read the backend origin from stdin and print one link.",
+        description="Share a dedicated Devbox agent. Print a local invitation and its single-use key.",
     )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--instance", help="Existing guest-safe Devbox instance (not removed on exit)")
@@ -44,7 +50,13 @@ def main(argv=None):
         "--config", metavar="FILE", help="Preset file (default: ~/.config/agentpass/presets.toml)"
     )
     parser.add_argument("--port", type=int, default=8092, help="Local port (default 8092)")
-    parser.add_argument("--frontend", help="Separate static page URL, e.g. https://example.org/agentpass/")
+    parser.add_argument(
+        "--cors-origin",
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help="Allow a frontend origin (repeatable; quote '*' for all origins). Local pages are always allowed.",
+    )
     parser.add_argument(
         "--detail",
         action="append",
@@ -71,19 +83,20 @@ def main(argv=None):
             selected = load(args.preset, args.config, extra=extra)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
-    if not args.frontend and not (STATIC / "index.html").is_file():
-        parser.error("Build the local page with npm ci && npm run build, or supply --frontend")
-    local = f"http://127.0.0.1:{args.port}"
-    if sys.stdin.isatty():
-        print(
-            f"Backend origin for port {args.port} [Enter for {local}]: ", end="", file=sys.stderr, flush=True
-        )
-    try:
-        backend = web_url(sys.stdin.readline().strip() or local, origin_only=True)
-        frontend = web_url(args.frontend or backend + "/")
-    except ValueError as exc:
-        parser.error(str(exc))
+    origins = set()
+    for origin in args.cors_origin:
+        if origin == "*":
+            origins.add(origin)
+        elif "*" in origin:
+            parser.error("--cors-origin expects an exact origin or '*'")
+        else:
+            try:
+                origins.add(web_url(origin, origin_only=True))
+            except ValueError as exc:
+                parser.error(f"--cors-origin: {exc}")
+    if "*" in origins and len(origins) > 1:
+        parser.error("Use --cors-origin '*' alone or list specific origins")
     if args.instance is not None:
         details = asyncio.run(describe(args.instance))
         selected = Devbox(args.instance, details | extra)
-    serve(selected, args.port, frontend, backend)
+    serve(selected, args.port, origins)

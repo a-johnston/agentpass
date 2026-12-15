@@ -29,22 +29,55 @@ export function decodeLink(hash, origin = location.origin) {
   return { backend, key: Array.from(decode(token), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('') };
 }
 
+function suffix(backend, origin) {
+  return backend === origin ? '' : '.' + encode(backend.replace(/^https:\/\//, ''));
+}
+
+export function serverOrigin(value) {
+  // Accept an origin (and optional trailing slash), never a credential, API
+  // path or query. Validate before making any request with the invite key.
+  if (!/^https?:\/\/[^\s\\/@?#]+\/?$/i.test(value)) throw Error('Invalid server URL');
+  const url = new URL(value);
+  if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(url.hostname)) {
+    throw Error('HTTPS required');
+  }
+  return url.origin;
+}
+
+export function invitationLink(backend, token, page = location.href) {
+  const url = new URL(page);
+  if (!/^[\w-]{22}$/.test(token)) throw Error('Invalid invitation key');
+  url.search = '';
+  url.hash = `i.${token}${suffix(serverOrigin(backend), url.origin)}`;
+  return url.href;
+}
+
 export function newSession(backend, origin = location.origin) {
   // Keep the 32-byte session secret, but use base64url instead of hex in the fragment.
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const token = encode(String.fromCharCode(...bytes));
-  const suffix = backend === origin ? '' : '.' + encode(backend.replace(/^https:\/\//, ''));
-  const hash = `#s.${token}${suffix}`;
+  const hash = `#s.${token}${suffix(backend, origin)}`;
   return { hash, key: decodeLink(hash, origin).key };
 }
 
-export async function request(backend, token, path, body) {
+export async function request(backend, token, path, body, signal) {
   const headers = { Authorization: `Bearer ${token}` };
   const response = await fetch(`${backend}/api/${path}`, {
-    method: body === undefined ? 'GET' : 'POST', headers, body, credentials: 'omit', redirect: 'error', cache: 'no-store',
+    method: body === undefined ? 'GET' : 'POST', headers, body, signal, credentials: 'omit', redirect: 'error', cache: 'no-store',
   });
   if (!response.ok) throw Object.assign(Error(`HTTP ${response.status}`), { status: response.status });
   return response;
+}
+
+export async function inspectInvite(backend, token, signal) {
+  const info = await (await request(backend, token, 'invite', undefined, signal)).json();
+  if (info?.claimed === true) throw Object.assign(Error('Already used'), { status: 409 });
+  if (info?.claimed !== false || typeof info.instance !== 'string' || !info.instance) throw Error('Not an invitation');
+  // Legacy launchers sent just the instance name and claimed flag.
+  const { instance, details = {} } = info;
+  if (!details || typeof details !== 'object' || Array.isArray(details) ||
+      Object.values(details).some(value => typeof value !== 'string')) throw Error('Not an invitation');
+  return { instance, details };
 }
 
 // Fetch doesn't expose upload progress. Finishing the request body is not the

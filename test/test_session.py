@@ -57,6 +57,30 @@ async def test_invitation(setup):
     assert session.agent is original
 
 
+@pytest.mark.parametrize("wildcard", [False, True])
+async def test_cross_origin_verification_never_redeems_or_bypasses_auth(wildcard):
+    session = Session(Demo())
+    origins = {"*"} if wildcard else {ORIGIN, "https://second.example"}
+    async with TestClient(TestServer(application(session, "invitation", origins))) as http:
+        for origin in (ORIGIN, "https://second.example", "https://wrong.example"):
+            headers = {"Origin": origin}
+            preflight = await http.options("/api/invite", headers=headers)
+            if not wildcard and origin not in origins:
+                assert preflight.status == 403 and "Access-Control-Allow-Origin" not in preflight.headers
+                assert (await http.get("/api/invite", headers=INVITE | headers)).status == 403
+                continue
+            expected = "*" if wildcard else origin
+            assert preflight.status == 204 and preflight.headers["Access-Control-Allow-Origin"] == expected
+            assert "Authorization" in preflight.headers["Access-Control-Allow-Headers"]
+            assert "Access-Control-Allow-Credentials" not in preflight.headers
+            denied = await http.get("/api/invite", headers=headers)
+            assert denied.status == 401 and denied.headers["Access-Control-Allow-Origin"] == expected
+            reply = await http.get("/api/invite", headers=INVITE | headers)
+            assert reply.headers["Vary"] == "Origin" and not (await reply.json())["claimed"]
+            assert (await http.post("/api/start", headers=headers, data=KEY)).status == 401
+        assert session.agent is None
+
+
 async def test_prompt_disconnect_cancel_replay_and_files(setup):
     http, session = setup
     assert (await http.post("/api/start", headers=INVITE, data=KEY)).status == 204

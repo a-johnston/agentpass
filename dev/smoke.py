@@ -43,6 +43,54 @@ assert request('POST', '/v1/chat/completions', json.dumps(invalid)).status == 40
     await capture("devbox", "exec", instance, "python3", "-I", "-c", probe, alias)
 
 
+async def build_link(browser, origin, backend, token, target):
+    page = await browser.new_page(viewport={"width": 390, "height": 800})
+    page.set_default_timeout(5000)
+    # Exercise Copy without writing to the operator's real clipboard.
+    await page.add_init_script(
+        "Object.defineProperty(navigator, 'clipboard', {value: {writeText: async value => window.copied = value}})"
+    )
+    requests = []
+    page.on("request", lambda r: requests.append((r.method, r.url)) if r.url.startswith(backend) else None)
+    base = f"{origin}/app/index.html"
+    await page.goto(base, wait_until="domcontentloaded")
+    await expect(page.locator("#setup")).to_be_visible()
+    await expect(page.locator("#start")).to_be_hidden()
+    await page.fill("#server-url", backend + "/")
+    await page.fill("#invite-key", "not-a-key")
+    await expect(page.locator("#check-error")).to_contain_text("22-character")
+    assert not requests
+    await page.fill("#invite-key", token)
+    await expect(page.locator("#preview-title")).to_have_text(target.title)
+    await expect(page.locator("#preview-details")).to_contain_text(target.details["Model"])
+    await expect(page.locator("#start")).to_be_hidden()
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.url == base and await page.evaluate("sessionStorage.length + localStorage.length") == 0
+    await page.click("#copy-link")
+    await expect(page.locator("#copy-link")).to_have_text("Copied")
+    url = await page.evaluate("window.copied")
+    assert url == invitation(base, backend, token)
+    assert requests == [("GET", backend + "/api/invite")]
+    # With the key already present, never send it to intermediate hostnames.
+    server = page.locator("#server-url")
+    await server.focus()
+    await server.evaluate("el => el.setSelectionRange(el.value.length - 1, el.value.length)")
+    await server.press("Backspace")
+    await expect(server).to_have_value(backend)
+    await expect(page.locator("#copy-note")).to_contain_text("Finish the server URL")
+    await expect(page.locator("#preview")).to_be_hidden()
+    await expect(page.locator("#copy-link")).to_be_disabled()
+    await server.press("Enter")
+    await expect(page.locator("#share-link")).to_have_value(url)
+    assert requests == [("GET", backend + "/api/invite")] * 2
+    await page.fill("#invite-key", "")
+    await expect(page.locator("#preview")).to_be_hidden()
+    await expect(page.locator("#share-link")).to_have_value("")
+    await expect(page.locator("#copy-link")).to_be_disabled()
+    print("Verified setup, preview and copy without redemption.")
+    return page, url
+
+
 async def main(target, monitor=None):
     site = web.Application()
     site.router.add_static("/app/", STATIC)
@@ -76,7 +124,8 @@ async def main(target, monitor=None):
             errors = []
             page.on("pageerror", lambda error: errors.append(error))
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-            url = invitation(f"{origin}/app/index.html", str(host.make_url("/").origin()), token)
+            builder, url = await build_link(browser, origin, str(host.make_url("/").origin()), token, target)
+            assert session.agent is None and session.box is None
             print("Opening invitation", flush=True)
             await page.goto(url, wait_until="domcontentloaded")
             await expect(page.locator("#start")).to_be_visible()
@@ -103,6 +152,10 @@ async def main(target, monitor=None):
                 await check_adapter(instance, alias)
                 assert monitor.requests == 0
                 print("Verified one loopback-only guest, local catalog and model restriction after reload.")
+            await builder.fill("#invite-key", token)
+            await expect(builder.locator("#check-error")).to_contain_text("already been used")
+            await expect(builder.locator("#copy-link")).to_be_disabled()
+            await builder.close()
             session_url = page.url
             assert "#s." in session_url and token not in session_url
             assert await page.evaluate("sessionStorage.length + localStorage.length") == 0

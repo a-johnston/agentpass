@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeLink, newSession, records, uploadFile } from '../web/protocol.js';
+import { decodeLink, inspectInvite, invitationLink, newSession, records, serverOrigin, uploadFile } from '../web/protocol.js';
 
 const origin = 'https://page.example';
 const token = '-'.repeat(22);
@@ -14,6 +14,47 @@ test('short invites for local, HTTPS, and separately hosted pages', () => {
   assert.equal(decodeLink(`${invite}.${encode(backend)}`, origin).backend, backend);
   const old = '#' + encode(JSON.stringify([1, backend, token + 'x'.repeat(21)]));
   assert.equal(decodeLink(old, origin).backend, backend);
+});
+
+test('builder preserves the Pages path, drops query strings and produces existing compact links', () => {
+  const page = origin + '/agentpass/';
+  assert.equal(invitationLink(origin + '/', token, page + '?tracking=1'), page + invite);
+  assert.equal(invitationLink('https://API.example:443/', token, page), page + invite + '.' + encode('api.example'));
+  for (const backend of [origin, 'http://127.0.0.1:8092', 'https://api.example:1234']) {
+    const url = new URL(invitationLink(backend, token, page));
+    assert.deepEqual(decodeLink(url.hash, origin), { backend, invite: token });
+  }
+  for (const bad of ['short', '#i.' + token, token + token, 'x'.repeat(43)]) {
+    assert.throws(() => invitationLink(origin, bad, page));
+  }
+});
+
+test('server input is an HTTPS or loopback origin, not a path or a link', () => {
+  for (const bad of ['example.org', 'http://remote.example', 'https://host/api', 'https://user:pass@host',
+    'https://host?', 'https://host/#x', 'https://host/..', 'ftp://localhost', 'https://host\\\\other']) {
+    assert.throws(() => serverOrigin(bad));
+  }
+  assert.equal(serverOrigin('http://localhost:8092/'), 'http://localhost:8092');
+});
+
+test('verification only sends an authenticated inspection and rejects stale or malformed invitations', async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  const info = { claimed: false, instance: 'test', details: { Harness: 'Pi' } };
+  const replies = [info, { claimed: false, instance: 'legacy' }, { ...info, claimed: true }, { ...info, details: [] }, {}];
+  globalThis.fetch = async (url, opts) => {
+    assert.equal(url, origin + '/api/invite');
+    assert.equal(opts.method, 'GET');
+    assert.equal(opts.redirect, 'error');
+    assert.equal(opts.credentials, 'omit');
+    assert.equal(opts.headers.Authorization, 'Bearer ' + token);
+    return Response.json(replies.shift());
+  };
+  assert.deepEqual(await inspectInvite(origin, token), { instance: info.instance, details: info.details });
+  assert.deepEqual(await inspectInvite(origin, token), { instance: 'legacy', details: {} });
+  await assert.rejects(inspectInvite(origin, token), { status: 409 });
+  await assert.rejects(inspectInvite(origin, token), /Not an invitation/);
+  await assert.rejects(inspectInvite(origin, token), /Not an invitation/);
 });
 
 test('connected URLs restore independent 256-bit credentials without storage', () => {

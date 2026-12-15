@@ -1,4 +1,5 @@
-import { decodeLink, newSession, records, request, uploadFile } from './protocol.js';
+import { decodeLink, inspectInvite, newSession, records, request, uploadFile } from './protocol.js';
+import { linkBuilder, showDetails } from './setup.js';
 import { transcript } from './transcript.js';
 import { filePanel } from './files.js';
 
@@ -107,24 +108,9 @@ $('stop').onclick = async () => {
   catch { feedback('Could not stop the agent.'); controls(); }
 };
 
-function showDetails(details) {
-  const list = $('details');
-  for (const [label, value] of Object.entries(details || {})) {
-    const term = document.createElement('dt');
-    const description = document.createElement('dd');
-    term.textContent = label;
-    description.textContent = value;
-    list.append(term, description);
-  }
-  list.hidden = !list.childElementCount;
-}
-
 async function boot() {
-  if (!location.hash) {
-    $('status').textContent = 'Not connected';
-    $('intro').textContent = 'Open the invitation link from your host to get started.';
-    return;
-  }
+  if (!location.hash) return linkBuilder();
+  $('invitation').hidden = false;
   let link;
   try { link = decodeLink(location.hash); }
   catch { $('status').textContent = 'Invalid link'; $('intro').textContent = 'Ask your host for a complete invitation.'; return; }
@@ -135,11 +121,10 @@ async function boot() {
   }
   $('address').textContent = backend;
   try {
-    const info = await (await request(backend, link.invite, 'invite')).json();
-    if (info.claimed) throw Object.assign(Error(), { status: 409 });
+    const info = await inspectInvite(backend, link.invite);
     $('title').textContent = `Join ${info.instance}`;
     $('intro').textContent = '';
-    showDetails(info.details);
+    showDetails($('details'), info.details);
     $('status').textContent = 'Invited';
     $('start').hidden = false;
   } catch (error) {

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node web/build.mjs",
+    "build:pages": "node web/build.mjs --pages",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
