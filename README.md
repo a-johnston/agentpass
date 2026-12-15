@@ -33,9 +33,13 @@ printf '%s\n' https://tunnel.example.org | uv run agentpass --instance blue --fr
 
 The two URLs have different jobs. The line on stdin tells the browser **where the API is**. Set up that mapping externally to the chosen local port. `--frontend` selects **where the static page is** and determines the one allowed browser origin. Only HTTPS or loopback HTTP is accepted. Use a trusted, preferably dedicated page origin; scripts on that origin can access the invitation and session. The launcher prints just the share link to stdout, and diagnostics to stderr. Keep stdout private. The fragment is encoded, not encrypted.
 
-Opening the link inspects it; only **Start session** consumes the invitation and opens `devbox attach --acp`. One prompt at a time. Closing the page does not terminate the agent. Reload in the same tab to reconnect (requires session storage). Losing the tab's key means losing access; the launch link is not a recovery token. The launcher keeps the last 8 MiB of activity in memory. Ctrl+C ends access and closes ACP **without removing the instance**. Devbox may retain work and transcripts separately.
+At startup the CLI looks up the existing guest's OS and harness. Add optional public labels such as `--detail 'Model=Local model' --detail 'Internet access=Allowed'` for facts Devbox doesn't advertise. These are display labels, not policy controls. The launcher doesn't read model credentials or probe network access.
 
-The Files pane exchanges regular files up to 16 MiB each. Inbox uploads do not overwrite files or send prompts. Ask the agent to read `/devbox/inbox/NAME` and put downloads in `/devbox/outbox/`. Listings show at most 500 files per directory. No preview, arbitrary guest paths or access to the operator's filesystem.
+Opening the short `#i.` link only inspects the invitation. **Start session** redeems it once, opens `devbox attach --acp` and replaces the address with a `#s.` session link. **Anyone with that new URL can use the live session.** Save it privately to reconnect from another browser, even after closing the tab. It may appear in browser history or synced bookmarks. The page doesn't store session credentials in cookies, local storage or session storage. The original invitation cannot recover a session.
+
+One prompt at a time. Closing the page does not terminate the agent. The launcher keeps the last 8 MiB of activity in memory. Ctrl+C ends access and closes ACP **without removing the instance**. Devbox may retain work and transcripts separately.
+
+The Files pane exchanges regular files up to 16 MiB each. Inbox uploads show transfer progress, then “Saving…” while the guest receives the file. A temporary checkmark confirms delivery. Uploads do not overwrite files or send prompts. Ask the agent to read `/devbox/inbox/NAME` and put downloads in `/devbox/outbox/`. Listings show at most 500 files per directory. No preview, arbitrary guest paths or access to the operator's filesystem.
 
 ## Test real Pi against scripted inference
 

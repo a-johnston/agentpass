@@ -1,18 +1,19 @@
 import argparse
+import asyncio
 import secrets
 import sys
 from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from .devbox import Devbox
+from .devbox import Devbox, describe
 from .links import invitation, web_url
 from .server import STATIC, application
 from .session import Session
 
 
 def serve(box, port, frontend, backend):
-    token = secrets.token_urlsafe(32)
+    token = secrets.token_urlsafe(16)  # 128 random bits, 22 URL-safe characters
     url = urlsplit(frontend)
     app = application(Session(box), token, f"{url.scheme}://{url.netloc}")
 
@@ -40,7 +41,20 @@ def main(argv=None):
     )
     parser.add_argument("--port", type=int, default=8092, help="Local port (default 8092)")
     parser.add_argument("--frontend", help="Separate static page URL, e.g. https://example.org/agentpass/")
+    parser.add_argument(
+        "--detail",
+        action="append",
+        default=[],
+        metavar="LABEL=VALUE",
+        help="Public invitation detail, e.g. 'Model=Local model' (repeatable; display only)",
+    )
     args = parser.parse_args(argv)
+    extra = {}
+    for value in args.detail:
+        label, _, content = value.partition("=")
+        if not label.strip() or not content.strip():
+            parser.error("--detail expects LABEL=VALUE")
+        extra[label.strip()] = content.strip()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
     if not args.instance or args.instance.startswith("-"):
@@ -57,4 +71,5 @@ def main(argv=None):
         frontend = web_url(args.frontend or backend + "/")
     except ValueError as exc:
         parser.error(str(exc))
-    serve(Devbox(args.instance), args.port, frontend, backend)
+    details = asyncio.run(describe(args.instance))
+    serve(Devbox(args.instance, details | extra), args.port, frontend, backend)

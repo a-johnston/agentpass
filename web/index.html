@@ -21,6 +21,7 @@
       <div class="eyebrow">Session invitation</div>
       <h1 id="title">Connect to an agent</h1>
       <p id="intro">Checking the link…</p>
+      <dl id="details" hidden></dl>
       <p id="address"></p>
       <button id="start" class="primary" hidden>Start session <span>→</span></button>
     </section>
@@ -31,14 +32,14 @@
       <div id="bottom">
         <p id="feedback" role="alert"></p>
         <form id="composer">
-          <textarea id="prompt" rows="2" maxlength="65536" aria-label="Message agent" placeholder="Message the agent…"></textarea>
+          <textarea id="prompt" rows="1" maxlength="65536" aria-label="Message agent" placeholder="Message the agent…"></textarea>
           <div class="row"><span id="agent">Agent</span><button class="primary" id="send" disabled>Send ↑</button><button type="button" id="stop" hidden>Stop ■</button></div>
         </form>
       </div>
     </section>
-    <aside id="panel" hidden>
-      <div class="row"><h2>Files</h2><button class="quiet" id="close" aria-label="Close files">×</button></div>
+    <aside id="panel" aria-label="Files" hidden>
       <h3>Inbox</h3><div id="inbox"></div>
+      <div id="uploads" role="status"></div>
       <button id="drop">Drop files here or <u>choose files</u></button><input type="file" multiple id="picker" hidden>
       <div class="row"><h3>Outbox</h3><button class="quiet" id="refresh" aria-label="Refresh files">↻</button></div>
       <div id="outbox"></div><p id="file-status" role="status"></p>

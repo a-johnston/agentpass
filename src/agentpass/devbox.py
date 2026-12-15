@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import guest_files
@@ -33,9 +33,30 @@ async def capture(*command: str, data: bytes = b"", limit: int = 4096) -> bytes:
             await proc.communicate()
 
 
+async def describe(instance: str) -> dict[str, str]:
+    """Read public labels once at launcher startup, never in response to a link preview."""
+    details = {"System": "Linux"}
+    try:
+        release = await capture("devbox", "exec", instance, "cat", "/etc/os-release", limit=8192)
+        for line in release.decode().splitlines():
+            if line.startswith("PRETTY_NAME="):
+                details["System"] = line.split("=", 1)[1].strip("\"'")
+                break
+        rows = json.loads(await capture("devbox", "ls", "--json", limit=1024 * 1024))
+        matches = [
+            r for r in rows if r["id"] == instance or r["id"].removeprefix("devbox-").startswith(instance)
+        ]
+        if len(matches) == 1 and (name := matches[0].get("harness")) not in (None, "?", "shell"):
+            details["Harness"] = {"pi": "Pi", "claude": "Claude"}.get(name, name)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # Optional labels; don't make sharing dependent on discovery.
+    return details
+
+
 @dataclass(frozen=True)
 class Devbox:
     instance: str
+    details: dict[str, str] = field(default_factory=dict)
 
     @property
     def command(self):

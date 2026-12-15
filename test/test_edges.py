@@ -2,10 +2,11 @@ import base64
 import json
 import sys
 from io import StringIO
+from unittest.mock import AsyncMock
 
 import pytest
 
-from agentpass import cli, guest_files
+from agentpass import cli, devbox, guest_files
 from agentpass.devbox import capture
 from agentpass.links import invitation, web_url
 from dev.mock_server import script
@@ -15,13 +16,29 @@ def test_stdio(monkeypatch):
     monkeypatch.setattr(sys, "stdin", StringIO("https://AGENT.example:443/\n"))
     out = []
     monkeypatch.setattr(cli, "serve", lambda *args: out.append(args))
-    cli.main(["--instance", "blue", "--frontend", "https://pages.example/app/"])
+    monkeypatch.setattr(cli, "describe", AsyncMock(return_value={"Harness": "Pi"}))
+    cli.main(["--instance", "blue", "--frontend", "https://pages.example/app/", "--detail", "Model=Mock"])
     box, port, frontend, backend = out[0]
     assert (box.instance, port, backend) == ("blue", 8092, "https://agent.example")
-    url = invitation(frontend, backend, "secret")
+    assert box.details == {"Harness": "Pi", "Model": "Mock"}
+    token = "-" * 22
+    url = invitation(frontend, backend, token)
     page, fragment = url.split("#")
     assert page == "https://pages.example/app/"
-    assert json.loads(base64.urlsafe_b64decode(fragment + "==")) == [1, backend, "secret"]
+    prefix, value, host = fragment.split(".")
+    assert (prefix, value) == ("i", token)
+    assert base64.urlsafe_b64decode(host + "==") == b"agent.example"
+    assert invitation(backend + "/app/", backend, token) == backend + "/app/#i." + token
+
+
+async def test_public_details(monkeypatch):
+    release = b'NAME=Ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n'
+    rows = [
+        {"id": "devbox-blue", "harness": "pi", "project": "/private"},
+        {"id": "devbox-red", "harness": "other"},
+    ]
+    monkeypatch.setattr(devbox, "capture", AsyncMock(side_effect=[release, json.dumps(rows).encode()]))
+    assert await devbox.describe("blue") == {"System": "Ubuntu 24.04 LTS", "Harness": "Pi"}
 
 
 @pytest.mark.parametrize(

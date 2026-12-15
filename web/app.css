@@ -12,6 +12,7 @@ svg path { stroke:var(--on); stroke-width:2.5; fill:none; stroke-linecap:round }
 #status { margin-left:auto; display:flex; align-items:center; gap:7px }
 #status::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
 #status.live,a { color:var(--accent) }
+#files[aria-expanded="true"] { color:var(--accent); border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); background:var(--soft) }
 button,textarea { font:inherit; color:inherit }
 button { font-size:.91rem; padding:7px 14px; cursor:pointer; border-radius:10px; line-height:1.4; background:var(--surface); border:1px solid var(--rule); font-weight:550 }
 button:hover:not(:disabled) { border-color:var(--accent) }
@@ -25,6 +26,9 @@ main,#chat,#scroll { flex:1; min-height:0; min-width:0 }
 h1,h2,h3,p { margin:0 }
 h1 { font-size:clamp(1.5rem,4vw,1.9rem); line-height:1.2; letter-spacing:-.04em; margin:12px 0 }
 #intro,#empty p { color:var(--muted) }
+#details { display:grid; grid-template-columns:auto minmax(0,1fr); gap:9px 20px; margin:22px 0 0; font-size:.95rem }
+#details dt { color:var(--muted) }
+#details dd { margin:0; font-weight:550; text-align:right }
 #address:not(:empty) { margin-top:22px; background:var(--soft); border-radius:8px; padding:10px 12px; font: .85rem/1.5 monospace }
 #start { width:100%; margin-top:22px; padding:12px; display:flex; justify-content:space-between }
 #workspace { display:flex; position:relative }
@@ -45,17 +49,21 @@ summary { cursor:pointer; font-weight:550 }
 #feedback:not(:empty) { margin-bottom:10px; font-size:.9rem }
 #composer { border:1px solid var(--rule); padding:14px; border-radius:18px; background:var(--surface); box-shadow:0 5px 20px #0a372408 }
 #composer:focus-within { border-color:var(--accent) }
-textarea { outline:0; width:100%; resize:vertical; max-height:32vh; border:0; background:none; padding:0 3px }
+textarea { outline:0; width:100%; field-sizing:content; resize:none; min-height:1lh; max-height:5lh; overflow-y:auto; border:0; background:none; padding:0 3px }
 .row { justify-content:space-between }
 #panel { overflow:auto; width:320px; max-width:100%; border-left:1px solid var(--rule); padding:18px 22px; background:var(--surface) }
 h2 { font-size:1.1rem }
 h3 { margin:24px 0 10px }
 .quiet { border:none; font-size:1.2rem; padding:2px 8px }
+#panel > h3 { margin-top:0 }
 #refresh { margin-top:14px }
 .file { font-size:.9rem; padding:9px 0; border-bottom:1px solid var(--rule) }
 .file span { overflow-wrap:anywhere; flex:1 }
 .file small { white-space:nowrap }
 #drop { width:100%; padding:22px 12px; margin:16px 0 8px; background:var(--bg); color:var(--accent); border:1px dashed var(--rule) }
 #drop.over { border-color:var(--accent); background:var(--soft) }
-#file-status { margin-top:20px }
+#file-status:not(:empty) { margin-top:16px; color:var(--error) }
+.file .sent { color:var(--accent); font-weight:700; font-size:1rem }
+#uploads small { font-variant-numeric:tabular-nums }
+#uploads .failure { white-space:normal; max-width:55%; text-align:right }
 @media(max-width:760px) { #panel { position:absolute; inset:0 0 0 auto; box-shadow:-10px 0 40px #0001 } header { padding:10px 14px; gap:8px } #messages,#bottom { padding:14px } #status { font-size:.75rem } .brand { font-size:1rem } }

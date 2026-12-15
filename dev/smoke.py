@@ -20,12 +20,22 @@ from dev.pi_fixture import scratch_pi
 async def main(box):
     site = web.Application()
     site.router.add_static("/app/", STATIC)
-    token = secrets.token_urlsafe(32)
+    token = secrets.token_urlsafe(16)
     session = Session(box)
     real_pi = not isinstance(box, Demo)
     async with TestServer(site) as pages, async_playwright() as engine:
         origin = str(pages.make_url("/").origin())
         api = application(session, token, origin)
+        confirm = asyncio.Event()
+
+        @web.middleware
+        async def delay_upload(request, handler):
+            response = await handler(request)
+            if request.method == "POST" and request.path == "/api/inbox":
+                await asyncio.wait_for(confirm.wait(), 10)
+            return response
+
+        api.middlewares.append(delay_upload)
         host = TestServer(api)
         await host.start_server(shutdown_timeout=1)
         async with host:
@@ -41,23 +51,50 @@ async def main(box):
             await page.goto(url, wait_until="domcontentloaded")
             await expect(page.locator("#start")).to_be_visible()
             assert session.agent is None
+            await expect(page.locator("#details")).to_contain_text("Dummy")
+            if real_pi:
+                await expect(page.locator("#details")).to_contain_text("Ubuntu")
             await page.click("#start")
             await expect(page.locator("#send")).to_be_enabled(timeout=60000 if real_pi else 5000)
-            assert "#" not in page.url
+            session_url = page.url
+            assert "#s." in session_url and token not in session_url
+            assert await page.evaluate("sessionStorage.length + localStorage.length") == 0
+            assert not await page.context.cookies()
+            prompt = page.locator("#prompt")
+            print("Testing composer sizing", flush=True)
+            rows = "el => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))"
+            assert await prompt.evaluate(rows) == 1
+            await prompt.fill("one\ntwo\nthree")
+            assert await prompt.evaluate(rows) == 3
+            await prompt.fill("wrapped text " * 60)
+            assert await prompt.evaluate(rows) == 5
+            assert await prompt.evaluate("el => el.scrollHeight > el.clientHeight")
+            await prompt.fill("hello")
+            assert await prompt.evaluate(rows) == 1
+            await prompt.press("Shift+Enter")
+            assert await prompt.evaluate(rows) == 2
             print("Testing Markdown", flush=True)
-            await page.fill("#prompt", "hello <img src=x onerror=alert(1)>")
+            await prompt.fill("hello\n<img src=x onerror=alert(1)>")
             await page.click("#send")
             await expect(page.locator(".reply")).to_contain_text("hello", timeout=15000)
             assert await page.locator("img").count() == 0
+            await expect(prompt).to_have_value("")
+            assert await prompt.evaluate(rows) == 1
             print("Transferring a file", flush=True)
             await page.click("#files")
+            await expect(page.locator("#files")).to_have_attribute("aria-expanded", "true")
+            assert await page.locator("#close").count() == 0
             await page.set_input_files(
                 "#picker", {"name": "note.txt", "mimeType": "text/plain", "buffer": b"abc"}
             )
-            await expect(page.locator("#inbox")).to_contain_text("note.txt", timeout=15000)
+            await expect(page.locator("#uploads")).to_contain_text("Saving…")
+            assert await page.locator(".sent").count() == 0
+            confirm.set()
+            await expect(page.locator("#inbox .sent")).to_be_visible(timeout=15000)
+            await expect(page.locator("#inbox")).to_contain_text("note.txt")
             if real_pi:
                 print("Asking Pi to read the Inbox and write a report", flush=True)
-                await page.click("#close")
+                await page.click("#files")
                 await page.fill("#prompt", "multi")
                 await page.click("#send")
                 await expect(page.locator("summary", has_text="write · completed")).to_be_visible(
@@ -75,7 +112,9 @@ async def main(box):
                 assert content.startswith(b"Inbox read result:\n") and b"abc" in content
             else:
                 assert content == b"abc"
-            await page.click("#close")
+            await expect(page.locator("#inbox .sent")).to_have_count(0, timeout=6000)
+            await page.click("#files")
+            await expect(page.locator("#files")).to_have_attribute("aria-expanded", "false")
             print("Testing reload and cancellation", flush=True)
             await page.fill("#prompt", "slow")
             await page.click("#send")
@@ -84,6 +123,13 @@ async def main(box):
             await page.click("#stop", timeout=4000)
             await expect(page.locator(".notice")).to_contain_text("Stopped")
             await expect(page.locator(".user")).to_have_count(3 if real_pi else 2)
+            await page.close()
+            # A fresh browser context has no tab state or cookies. Only the session link works.
+            fresh = await browser.new_page()
+            await fresh.goto(url)
+            await expect(fresh.locator("#intro")).to_contain_text("already been used")
+            await fresh.goto(session_url)
+            await expect(fresh.locator(".notice")).to_contain_text("Stopped")
             assert not errors, errors
             await browser.close()
             print("Cross-origin start, Markdown, files, reload and cancellation passed.")

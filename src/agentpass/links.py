@@ -1,7 +1,6 @@
 """The fragment is an encoded bearer invitation, not encryption."""
 
 import base64
-import json
 from urllib.parse import urlsplit
 
 
@@ -30,5 +29,10 @@ def web_url(value: str, *, origin_only: bool = False) -> str:
 
 
 def invitation(frontend: str, backend: str, token: str) -> str:
-    payload = json.dumps([1, backend, token], separators=(",", ":")).encode()
-    return frontend + "#" + base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    # The random token is already URL-safe. Only encode a separate API host.
+    link = f"{frontend}#i.{token}"
+    page = urlsplit(frontend)
+    if backend == f"{page.scheme}://{page.netloc}":
+        return link
+    host = backend.removeprefix("https://").encode("ascii")
+    return link + "." + base64.urlsafe_b64encode(host).decode().rstrip("=")

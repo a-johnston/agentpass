@@ -1,20 +1,19 @@
-import { decodeInvite, records, request, sessionKey } from './protocol.js';
+import { decodeLink, newSession, records, request, uploadFile } from './protocol.js';
 import { transcript } from './transcript.js';
 import { filePanel } from './files.js';
 
 const $ = id => document.getElementById(id);
-const store = `agentpass:${location.pathname}`;
 let backend, key, state, online = false;
 const api = (path, body) => request(backend, key, path, body);
 const render = transcript($('messages'), $('scroll'));
-const refresh = filePanel(api);
+const refresh = filePanel(api, (file, progress) => uploadFile(backend, key, file, progress));
 const feedback = text => { $('feedback').textContent = text; };
 function controls() {
   $('send').hidden = state === 'busy';
   $('send').disabled = !online || state !== 'ready';
   $('stop').hidden = state !== 'busy';
   $('stop').disabled = !online;
-  $('files').hidden = !['ready', 'busy'].includes(state);
+  $('files').hidden = $('panel').hidden && !['ready', 'busy'].includes(state);
   $('status').classList.toggle('live', online && state !== 'closed');
   $('status').textContent = !online ? 'Reconnecting…' :
     ({ starting: 'Connecting…', ready: 'Connected', busy: 'Working…', closed: 'Disconnected' })[state];
@@ -59,6 +58,22 @@ async function connect() {
   }
 }
 
+// Older browsers need to measure wrapped lines themselves. CSS caps the height.
+if (!CSS.supports('field-sizing', 'content')) {
+  const input = $('prompt');
+  function fitPrompt() {
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }
+  input.addEventListener('input', fitPrompt);
+  let width;
+  new ResizeObserver(([entry]) => {
+    if (width === entry.contentRect.width) return;
+    width = entry.contentRect.width;
+    fitPrompt();
+  }).observe($('composer'));
+}
+
 $('composer').onsubmit = async e => {
   e.preventDefault();
   const input = $('prompt');
@@ -68,7 +83,10 @@ $('composer').onsubmit = async e => {
   feedback('');
   try {
     await api('prompt', text);
-    if (input.value === text) input.value = '';
+    if (input.value === text) {
+      input.value = '';
+      input.style.height = '';
+    }
     input.focus();
   } catch { feedback('Could not confirm sending. Check the conversation before retrying.'); controls(); }
 };
@@ -84,33 +102,39 @@ $('stop').onclick = async () => {
   catch { feedback('Could not stop the agent.'); controls(); }
 };
 
-function remember(value) {
-  try { sessionStorage.setItem(store, JSON.stringify(value)); } catch { /* Still works until reload. */ }
+function showDetails(details) {
+  const list = $('details');
+  for (const [label, value] of Object.entries(details || {})) {
+    const term = document.createElement('dt');
+    const description = document.createElement('dd');
+    term.textContent = label;
+    description.textContent = value;
+    list.append(term, description);
+  }
+  list.hidden = !list.childElementCount;
 }
+
 async function boot() {
-  let saved;
-  try { saved = JSON.parse(sessionStorage.getItem(store)); } catch { /* Storage disabled. */ }
   if (!location.hash) {
-    if (saved?.connected) {
-      ({ backend, key } = saved);
-      return connect();
-    }
     $('status').textContent = 'Not connected';
     $('intro').textContent = 'Open the invitation link from your host to get started.';
     return;
   }
-  let invite;
-  try { invite = decodeInvite(location.hash); }
+  let link;
+  try { link = decodeLink(location.hash); }
   catch { $('status').textContent = 'Invalid link'; $('intro').textContent = 'Ask your host for a complete invitation.'; return; }
-  backend = invite.backend;
+  backend = link.backend;
+  if (link.key) {
+    key = link.key;
+    return connect();
+  }
   $('address').textContent = backend;
-  const pending = saved?.pending === invite.token && saved.backend === backend;
-  key = pending ? saved.key : sessionKey();
   try {
-    const info = await (await request(backend, invite.token, 'invite')).json();
-    if (info.claimed && !pending) throw Object.assign(Error(), { status: 409 });
+    const info = await (await request(backend, link.invite, 'invite')).json();
+    if (info.claimed) throw Object.assign(Error(), { status: 409 });
     $('title').textContent = `Join ${info.instance}`;
-    $('intro').textContent = 'This agent can run programs and use the network. Only share files you trust this host to access.';
+    $('intro').textContent = '';
+    showDetails(info.details);
     $('status').textContent = 'Invited';
     $('start').hidden = false;
   } catch (error) {
@@ -118,13 +142,14 @@ async function boot() {
     $('intro').textContent = error.status === 409 ? 'This invitation has already been used.' : 'Check the link or ask your host if the agent is available.';
     return;
   }
+  // Reuse the same credential if the first POST succeeded but its reply was lost.
+  const session = newSession(backend);
   $('start').onclick = async () => {
     $('start').disabled = true;
-    remember({ backend, key, pending: invite.token });
     try {
-      await request(backend, invite.token, 'start', key);
-      remember({ backend, key, connected: true });
-      history.replaceState(null, '', location.pathname + location.search);
+      await request(backend, link.invite, 'start', session.key);
+      key = session.key;
+      history.replaceState(null, '', session.hash);
       connect();
     } catch (error) {
       $('intro').textContent = error.status === 409 ? 'This invitation has already been used.' : 'Could not connect. Try again.';

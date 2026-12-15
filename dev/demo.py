@@ -29,7 +29,16 @@ class Demo(Devbox):
             return {"inbox": items, "outbox": items}
 
     def __init__(self):
-        super().__init__("demo")
+        super().__init__(
+            "demo",
+            {
+                "Environment": "In-memory demo",
+                "Harness": "Scripted ACP",
+                "Model": "Dummy",
+                "Root access": "None",
+                "Internet access": "None",
+            },
+        )
         self.inbox = {}
 
 

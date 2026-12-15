@@ -1,19 +1,57 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeInvite, records, sessionKey } from '../web/protocol.js';
+import { decodeLink, newSession, records, uploadFile } from '../web/protocol.js';
 
-const token = '-'.repeat(43);
-const link = backend => '#' + Buffer.from(JSON.stringify([1, backend, token])).toString('base64url');
+const origin = 'https://page.example';
+const token = '-'.repeat(22);
+const encode = text => Buffer.from(text).toString('base64url');
+const invite = '#i.' + token;
 
-test('decode only direct origins and generate a separate session credential', () => {
-  for (const backend of ['https://host.example', 'http://127.0.0.1:8092']) {
-    assert.deepEqual(decodeInvite(link(backend)), { backend, token });
+test('short invites for local, HTTPS, and separately hosted pages', () => {
+  assert.deepEqual(decodeLink(invite, origin), { backend: origin, invite: token });
+  assert.deepEqual(decodeLink(`${invite}.${encode('api.example')}`, origin), { backend: 'https://api.example', invite: token });
+  const backend = 'http://127.0.0.1:8092';
+  assert.equal(decodeLink(`${invite}.${encode(backend)}`, origin).backend, backend);
+  const old = '#' + encode(JSON.stringify([1, backend, token + 'x'.repeat(21)]));
+  assert.equal(decodeLink(old, origin).backend, backend);
+});
+
+test('connected URLs restore independent 256-bit credentials without storage', () => {
+  for (const backend of [origin, 'https://host.example:1234', 'http://127.0.0.1:8092']) {
+    const { hash, key } = newSession(backend, origin);
+    assert.match(key, /^[0-9a-f]{64}$/);
+    assert.notEqual(key, newSession(backend, origin).key);
+    assert.deepEqual(decodeLink(hash, origin), { backend, key });
+    if (backend === origin) assert.equal(hash.length, 46);
   }
-  for (const backend of ['http://example.org', 'https://untrusted@foo', 'file:///', 'https://host/a']) {
-    assert.throws(() => decodeInvite(link(backend)));
+});
+
+test('reject malformed fragments, non-origin URLs and insecure remote APIs', () => {
+  for (const host of ['http://example.org', 'user@foo', 'host/a', 'foo#fragment']) {
+    assert.throws(() => decodeLink(`${invite}.${encode(host)}`, origin));
   }
-  assert.match(sessionKey(), /^[0-9a-f]{64}$/);
-  assert.notEqual(sessionKey(), sessionKey());
+  for (const hash of ['#i.short', '#s.' + token, '#z.' + token, invite + '.', invite + '.ab.cd']) {
+    assert.throws(() => decodeLink(hash, origin));
+  }
+});
+
+test('request body progress does not confirm delivery before HTTP 201', async t => {
+  let xhr;
+  globalThis.XMLHttpRequest = class {
+    constructor() { xhr = this; this.upload = {}; }
+    open(method, url) { assert.equal(method, 'POST'); assert.equal(url, origin + '/api/inbox?name=a%26b'); }
+    setRequestHeader(name, value) { assert.equal(name, 'Authorization'); assert.equal(value, 'Bearer key'); }
+    send() {}
+  };
+  t.after(() => { delete globalThis.XMLHttpRequest; });
+  const progress = [];
+  const done = uploadFile(origin, 'key', { name: 'a&b' }, value => progress.push(value));
+  xhr.upload.onprogress({ lengthComputable: true, loaded: 3, total: 10 });
+  xhr.upload.onload();
+  assert.deepEqual(progress, ['30%', 'Saving…']);
+  xhr.status = 502;
+  xhr.onload();
+  await assert.rejects(done, /502/);
 });
 
 test('consume split UTF-8, ignore heartbeats and do not commit an interrupted event', async () => {

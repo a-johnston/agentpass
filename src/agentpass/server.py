@@ -47,7 +47,13 @@ def application(session: Session, invite: str, origin: str):
             )
 
     async def inspect(request):
-        return web.json_response({"instance": session.box.instance, "claimed": key is not None})
+        return web.json_response(
+            {
+                "instance": session.box.instance,
+                "details": session.box.details,
+                "claimed": key is not None,
+            }
+        )
 
     async def start(request):
         nonlocal key

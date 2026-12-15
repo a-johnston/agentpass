@@ -40,7 +40,16 @@ def scratch_pi():
             try:
                 if not select.select([model.stdout], [], [], 20)[0] or model.stdout.readline() != b"Ready\n":
                     raise RuntimeError("The guest mock server did not start")
-                yield Devbox(instance)
+                yield Devbox(
+                    instance,
+                    {
+                        "System": "Ubuntu 24.04",
+                        "Harness": "Pi",
+                        "Model": "Dummy (mock-1)",
+                        "Root access": "Disabled",
+                        "Internet access": "Allowed",
+                    },
+                )
             finally:
                 if model.poll() is None:
                     model.terminate()

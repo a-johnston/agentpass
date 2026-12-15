@@ -42,7 +42,9 @@ async def test_invitation(setup):
     assert (await http.options("/api/start", headers={"Origin": ORIGIN})).status == 204
     info = await http.get("/api/invite", headers=INVITE)
     assert info.headers["Access-Control-Allow-Origin"] == ORIGIN
-    assert not (await info.json())["claimed"]
+    details = await info.json()
+    assert not details["claimed"]
+    assert details["details"]["Model"] == "Dummy"
     assert session.agent is None
     assert (await http.post("/api/start", headers=INVITE, data="bad")).status == 400
     replies = await asyncio.gather(
