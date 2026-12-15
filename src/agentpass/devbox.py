@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 from . import guest_files
@@ -58,6 +59,10 @@ class Devbox:
     @property
     def command(self):
         return ("devbox", "attach", "--acp", self.instance)
+
+    def inference(self):
+        """Existing instances already have a provider. No gateway or guest changes."""
+        return nullcontext()
 
     async def workdir(self):
         value = await capture("devbox", "exec", self.instance, "pwd")

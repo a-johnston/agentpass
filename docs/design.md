@@ -26,7 +26,7 @@ static page ── HTTPS, bearer auth ── foreground Agentpass ── ACP std
 
 ## Networking and inference
 
-**Today:** the Pi development fixture uses `devbox new --network none` and a scripted model on guest loopback. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
+**Today:** the Pi development fixture uses `devbox new --network none` and a scripted model on the launcher host. Guest loopback serves only an adapter. The fixture prepares its scratch container at launch, but opens the inference pipe and starts ACP only after redemption. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
 
 **Proposed deployment:** keep model access independent of internet access. Run foreground Agentpass in a trusted LXC, and Devbox with rootless Podman in a disposable runner VM. Start with one active invitation per runner. Guest root is not a separate kernel boundary. Agentpass initiates the authenticated runner connection; do not expose the runner's management interface to the guest.
 
@@ -37,13 +37,13 @@ Guest tools → optional filtered web egress → public destinations only
 
 ### Inference while offline
 
-Keep the guest at `--network none`. On explicit start, create the instance with `--acp --json` and a private seed containing one local model alias, not an upstream key. Start a loopback adapter through a **separate**, long-lived `devbox exec` before attaching ACP. As with the mock server, no host port needs to be reachable. Unlike the mock server, this adapter exchanges bounded request and streaming response frames over stdin/stdout. Never multiplex these bytes into ACP or offer arbitrary forwarding.
+The private seed contains one local model alias, not an upstream key. Before attaching ACP, the launcher starts a loopback HTTP adapter through a **separate**, long-lived `devbox exec`. The adapter only serves a local catalog and Chat Completions. It exchanges length-prefixed frames over stdin/stdout: one request body, a status and streaming response chunks, then an end marker. An empty request frame cancels a pending or streaming request. No guest-selected destination or HTTP headers cross the pipe. Never multiplex these bytes into ACP or offer arbitrary forwarding.
 
 The adapter and every byte from it are untrusted. The trusted gateway runs in the foreground launcher. Bind the grant to that one live stream and operator-selected preset; no reusable inference token goes into the guest, browser or saved home. Any process in the guest can use its allocation. Enforce these rules on the trusted side:
 
 - Accept only Chat Completions for the configured alias. Validate text messages, tool definitions/calls/results and supported generation options. Reject remote media, arbitrary backend options, unknown operations and model changes. Serve any required model metadata locally, not from the upstream catalog.
-- Construct a fresh request to the fixed `llm-launcher --bridge` endpoint over a protected connection. Substitute the actual preset and inject the bridge credential here only. Do not forward client headers, URLs, credentials, redirects or upstream diagnostic bodies.
-- Limit frame and request sizes, token budgets and concurrency. Stream responses with backpressure; cancel on disconnect or stop. Allow for cold model startup, surface busy (409) and unavailable (503) separately, and never silently switch presets. Request limits are not session timeouts.
+- Construct a fresh `POST /v1/chat/completions` to the fixed upstream. Substitute the actual preset and inject the bridge credential here only. Do not forward client headers, URLs, credentials, redirects or upstream diagnostic bodies. The fixture uses a random key and authenticated host-loopback mock; a future `llm-launcher --bridge` deployment requires a protected connection.
+- Allow a single in-flight request per pipe, up to 4 MiB of request JSON, 4,096 requested completion tokens and 16 MiB of upstream SSE. Stream with backpressure; abort if Pi disconnects or the grant closes. Browser reconnects do not cancel inference. Allow for cold model startup, surface busy (409) and unavailable (503) separately, and never silently switch presets. Request limits are not session timeouts or cumulative quotas.
 - Revoke the grant and cancel outstanding inference before stopping the owned guest. A broken stream cannot acquire a fresh grant. A browser reconnect alone does not provision anything.
 
 ### Optional public web access

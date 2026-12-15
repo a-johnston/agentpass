@@ -68,12 +68,15 @@ class Session:
     async def _run(self):
         try:
             cwd = await self.box.workdir()
-            async with acp.spawn_agent_process(
-                self,
-                *self.box.command,
-                env=os.environ,
-                transport_kwargs={"stderr": None, "limit": 4 * 1024 * 1024},
-            ) as (conn, proc):
+            async with (
+                self.box.inference(),
+                acp.spawn_agent_process(
+                    self,
+                    *self.box.command,
+                    env=os.environ,
+                    transport_kwargs={"stderr": None, "limit": 4 * 1024 * 1024},
+                ) as (conn, proc),
+            ):
                 async with asyncio.timeout(90):
                     info = await conn.initialize(protocol_version=acp.PROTOCOL_VERSION)
                     if info.protocol_version != acp.PROTOCOL_VERSION:

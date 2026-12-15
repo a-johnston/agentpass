@@ -51,7 +51,9 @@ uv run python -m dev.pi_fixture
 
 The fixture runs `devbox new pi --no-project --network none --private-config dev/pi-config --acp --json`. It requires Devbox to confirm loopback-only networking before starting the mock model or printing an invitation. There is no fallback to the default network. The guest cannot access the internet, LAN or host over IP. Preparing the image on the host may still require internet access.
 
-The mock runs inside the guest at `127.0.0.1:8099`. Pi uses the dummy provider from `dev/pi-config`; ACP and file transfers use Devbox stdio. No provider account, desktop inference server, project mount or shared login is needed. This policy applies to the development fixture only: `agentpass --instance` does not change an existing guest's network.
+**Start session** starts a scripted Chat Completions server on a random host loopback port and a small adapter at `127.0.0.1:8099` **inside** the guest. Pi uses `dev/pi-config` with a dummy key. The adapter sends request bodies over a dedicated `devbox exec` stdio pipe, separate from ACP and file transfers. No host port is reachable from the guest over IP.
+
+The host gateway checks each request, maps `mock-1` to the one upstream preset and adds a fresh host-only bearer key. It allows streaming text and function calls, not media, arbitrary backend options or model switching. Any process inside the guest can use the allocation while the pipe is open. **Stop** cancels the turn; closing the browser does not. The gateway closes with the session. No provider account, desktop inference server, project mount or shared login is needed. This is a development fixture, not a way to configure an existing `agentpass --instance`.
 
 Keep the link local. Upload `note.txt` and send **multi**: the fixture requests a real `read`, then a real `write` to `/devbox/outbox/report.txt`. Other exact prompts: `read`, `write`, `bash` (runs `pwd`), `long`, `slow`, `think`, `error`; otherwise text is echoed. Reasoning visibility depends on the harness. Ctrl+C removes only this fixture's container. Devbox retains the workspace and transcript for separate `devbox cleanup`; Inbox and Outbox disappear on removal unless you opt in with `uv run python -m dev.pi_fixture --retain-files`. To recover retained files after removal, the operator can run `devbox files ID --saved` and `devbox files ID --saved --get=report.txt > recovered.txt`. Normal `agentpass --instance` never owns a container or changes its retention policy.
 
@@ -65,7 +67,7 @@ npm test
 npm run build
 # Optional: after installing Playwright's Chromium, or with CHROMIUM_BIN set
 uv run --with playwright python -m dev.smoke
-# Verify loopback-only Pi, file tools and the retained report after removal:
+# Verify offline Pi, the host gateway, cancellation, file tools and retained report:
 uv run --with playwright python -m dev.smoke --pi
 ```
 

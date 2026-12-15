@@ -1,12 +1,18 @@
-"""Loopback-only Chat Completions fixture for a real Pi scratch instance. Standard library only."""
+"""Scripted, authenticated Chat Completions upstream on the launcher's loopback."""
 
-import argparse
+import asyncio
 import json
+import secrets
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
-MODEL = "mock-1"
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from agentpass.gateway import Grant
+
+MODEL = "fixture-preset"
 ACTIONS = {
     "read": ("read", {"path": "/devbox/inbox/note.txt"}),
     "write": ("write", {"path": "/devbox/outbox/report.txt", "content": "Hello from Agentpass!\n"}),
@@ -35,86 +41,76 @@ def script(messages):
     return prompt, None
 
 
-class Handler(BaseHTTPRequestHandler):
-    def reply(self, status, body):
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(json.dumps(body).encode())
+class ScriptedModel:
+    def __init__(self):
+        self.requests = 0
+        self.cancelled = asyncio.Event()
 
-    def do_GET(self):
-        if self.path != "/v1/models":
-            return self.send_error(404)
-        self.reply(
-            200, {"object": "list", "data": [{"id": MODEL, "object": "model", "context_length": 32768}]}
+    @asynccontextmanager
+    async def serve(self):
+        key = secrets.token_urlsafe(32)
+
+        async def complete(request):
+            if request.headers.get("Authorization") != f"Bearer {key}":
+                raise web.HTTPUnauthorized()
+            body = await request.json()
+            if body["model"] != MODEL:
+                raise web.HTTPNotFound()
+            self.requests += 1
+            try:
+                prompt, tool = script(body["messages"])
+            except ValueError as exc:
+                raise web.HTTPBadRequest() from exc
+            if prompt == "error":
+                raise web.HTTPBadRequest(text="Simulated private upstream error")
+            try:
+                return await stream(request, prompt, tool)
+            except (asyncio.CancelledError, ConnectionError):
+                self.cancelled.set()
+                raise
+
+        app = web.Application(client_max_size=5 * 1024 * 1024)
+        app.router.add_post("/v1/chat/completions", complete)
+        async with TestServer(app, host="127.0.0.1", handler_cancellation=True) as server:
+            yield Grant(origin=str(server.make_url("/").origin()), alias="mock-1", preset=MODEL, key=key)
+
+
+async def stream(request, prompt, tool):
+    reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+    await reply.prepare(request)
+    reply_id = uuid4().hex
+
+    async def emit(delta, finish=None):
+        choice = {"index": 0, "delta": delta, "finish_reason": finish}
+        chunk = {
+            "id": reply_id,
+            "object": "chat.completion.chunk",
+            "created": int(time.time()),
+            "model": MODEL,
+            "choices": [choice],
+        }
+        await reply.write(f"data: {json.dumps(chunk)}\n\n".encode())
+
+    await emit({"role": "assistant"})
+    if tool:
+        name, args = tool
+        fn = {"name": name, "arguments": json.dumps(args)}
+        await emit(
+            {"tool_calls": [{"id": f"call_{reply_id}", "type": "function", "index": 0, "function": fn}]}
         )
-
-    def do_POST(self):
-        if self.path != "/v1/chat/completions":
-            return self.send_error(404)
-        try:
-            length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length <= 4 * 1024 * 1024:
-                return self.send_error(400)
-            request = json.loads(self.rfile.read(length))
-            prompt, tool = script(request["messages"])
-        except (KeyError, TypeError, ValueError):
-            return self.send_error(400)
-        if prompt == "error":
-            return self.reply(
-                400, {"error": {"message": "Simulated model error", "type": "invalid_request_error"}}
-            )
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-        reply_id = uuid4().hex
-
-        def emit(delta, finish=None):
-            choice = {"index": 0, "delta": delta, "finish_reason": finish}
-            chunk = {
-                "id": reply_id,
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": MODEL,
-                "choices": [choice],
-            }
-            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
-
-        try:
-            emit({"role": "assistant"})
-            if tool:
-                name, args = tool
-                fn = {"name": name, "arguments": json.dumps(args)}
-                emit(
-                    {
-                        "tool_calls": [
-                            {"id": f"call_{reply_id}", "type": "function", "index": 0, "function": fn}
-                        ]
-                    }
-                )
-                emit({}, "tool_calls")
-            else:
-                if prompt in ("slow", "think"):
-                    for word in "Considering the next step…".split():
-                        emit({"reasoning_content": word + " "})
-                        time.sleep(0.15)
-                emit({"content": "**Mock response**\n\n"})
-                if prompt in ("slow", "long"):
-                    for n in range(60):
-                        emit({"content": f"Line {n + 1}\n\n"})
-                        time.sleep(0.2 if prompt == "slow" else 0.03)
-                else:
-                    emit({"content": prompt})
-                emit({}, "stop")
-            self.wfile.write(b"data: [DONE]\n\n")
-        except ConnectionError:
-            pass  # Deliberate cancellation.
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=8099)
-    args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        print("Ready", flush=True)
-        server.serve_forever()
+        await emit({}, "tool_calls")
+    else:
+        if prompt in ("slow", "think"):
+            for word in "Considering the next step…".split():
+                await emit({"reasoning_content": word + " "})
+                await asyncio.sleep(0.15)
+        await emit({"content": "**Mock response**\n\n"})
+        if prompt in ("slow", "long"):
+            for n in range(60):
+                await emit({"content": f"Line {n + 1}\n\n"})
+                await asyncio.sleep(0.2 if prompt == "slow" else 0.03)
+        else:
+            await emit({"content": prompt})
+        await emit({}, "stop")
+    await reply.write(b"data: [DONE]\n\n")
+    return reply

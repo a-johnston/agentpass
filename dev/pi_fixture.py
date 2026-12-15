@@ -1,17 +1,30 @@
-"""Run the local web client with real Pi and scripted inference in a loopback-only Devbox."""
+"""Run offline Pi in Devbox with scripted inference on the host."""
 
 import argparse
 import json
-import select
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from agentpass.cli import serve
 from agentpass.devbox import Devbox
+from agentpass.gateway import gateway
+from dev.mock_server import ScriptedModel
 
 HERE = Path(__file__).parent
+
+
+@dataclass(frozen=True)
+class PiFixture(Devbox):
+    model: ScriptedModel = field(default_factory=ScriptedModel)
+
+    @asynccontextmanager
+    async def inference(self):
+        python = ("devbox", "exec", self.instance, "python3")
+        async with self.model.serve() as grant, gateway(python, grant):
+            yield
 
 
 @contextmanager
@@ -37,33 +50,16 @@ def scratch_pi(*, retain_files=False):
     try:
         if created.get("network") != "none":
             raise RuntimeError("Devbox did not confirm loopback-only networking")
-        # Run the model inside the guest, with no host listener and no inbox clutter.
-        with (
-            (HERE / "mock_server.py").open("rb") as script,
-            subprocess.Popen(
-                ["devbox", "exec", instance, "python3", "-I", "-u", "-"], stdin=script, stdout=subprocess.PIPE
-            ) as model,
-        ):
-            try:
-                if not select.select([model.stdout], [], [], 20)[0] or model.stdout.readline() != b"Ready\n":
-                    raise RuntimeError("The guest mock server did not start")
-                yield Devbox(
-                    instance,
-                    {
-                        "System": "Ubuntu 24.04",
-                        "Harness": "Pi",
-                        "Model": "Dummy (mock-1)",
-                        "Root access": "Disabled",
-                        "Internet access": "Disabled",
-                    },
-                )
-            finally:
-                if model.poll() is None:
-                    model.terminate()
-                    try:
-                        model.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        model.kill()
+        yield PiFixture(
+            instance,
+            {
+                "System": "Ubuntu 24.04",
+                "Harness": "Pi",
+                "Model": "Dummy (mock-1)",
+                "Root access": "Disabled",
+                "Internet access": "Disabled",
+            },
+        )
     finally:
         subprocess.run(["devbox", "rm", instance], check=True, stdout=sys.stderr)
 
