@@ -1,0 +1,25 @@
+# Delivery plan
+
+Each checkpoint should work independently. No changes to Guestpass, Devbox or the inference stack are prerequisites for phase 1.
+
+## 1. Share an existing Devbox
+
+1. **Launcher and invitation.** Package a foreground CLI; separate stderr diagnostics, stdin origin and stdout link. Implement read-only inspection, atomic redemption, session-only authorization and explicit frontend origin checks. Test no agent process on link inspection, invalid credentials, contention and lost replies.
+2. **Conversation.** Drive `devbox attach --acp` over stdio. Keep ACP updates in a bounded event log owned by the launcher. Implement prompt, cancel and replay with sequence numbers. Test a scripted agent subprocess including errors, slow turns, busy conflicts, cancellation and reconnect without a second prompt.
+3. **Static browser.** Launch screen, sanitized Markdown, collapsible thoughts and tool details, composer, stop and reconnect. Support narrow screens and a separately hosted frontend. Verify against a local fixture, with no model or tunnel.
+4. **Files.** Add a collapsible Inbox / Outbox. Limit size, filenames and scope at the server. Test binary round trips, collisions, missing files, symlinks and invalid paths.
+5. **Laptop integration.** Use a scripted Chat Completions server inside a disposable scratch Devbox. Configure the real harness to call it instead of a GPU backend. Exercise the browser → launcher → ACP → harness → inference path and back, including real guest tools. Reserve live inference and public tunnel testing for a suitable environment.
+
+Exit test: open one link, explicitly connect, upload a note, ask the agent to read it and produce a file, refresh during a turn, download the result, stop the launcher and verify the instance was not removed. No operator login, GitHub credentials or GPU should be required in the test guest.
+
+## 2. Make Devbox provisionable
+
+Work upstream in Devbox. Add public repository inputs separate from host paths and build policy (record the resolved revision; no implicit execution of untrusted manifests). Separate curated configuration from shared credentials. Support per-instance provider config, enforceable network profiles, machine-readable file operations and explicit retention of workspace, conversations and exchanged files. Today removing a container loses its inbox/outbox, and the Pi ACP adapter cannot load a prior ACP session. Test actual isolation on the deployment engine, not only config parsing.
+
+## 3. Launch from a preset
+
+Support a named operator-defined preset as an alternative to an existing instance. Show an optional public GitHub repository input only when permitted. Provision on explicit start, not inspection. Configure the model gateway and guest policy before starting untrusted code. Stream progress, handle startup failures, stop owned instances on shutdown and reconcile abandoned instances at next launch. Separate retained-data cleanup from stopping. Test a private two-machine deployment with the inference host offline, busy and available.
+
+## 4. Optional browser integration
+
+Consider conversational widgets via browser-backed MCP, explicit recovery/reissue and additional harnesses. Keep artifacts downloadable independently. PR creation is an agent task; a returned URL is enough. Shells, editors, Git UI, shared key infrastructure and a general remote ACP service are not phase 1 goals.

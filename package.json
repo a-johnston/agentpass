@@ -1,0 +1,16 @@
+{
+  "name": "agentpass-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node web/build.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "dompurify": "3.5.1",
+    "marked": "18.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

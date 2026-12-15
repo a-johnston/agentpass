@@ -1,0 +1,27 @@
+[project]
+name = "agentpass"
+version = "0.1.0"
+description = "Share a conversation with a Devbox agent by link"
+requires-python = ">=3.12,<3.16"
+dependencies = ["agent-client-protocol>=1.1,<2", "aiohttp>=3.12,<4"]
+
+[project.scripts]
+agentpass = "agentpass.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.14"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]

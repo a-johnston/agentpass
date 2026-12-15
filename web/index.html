@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https: http://127.0.0.1:* http://localhost:*">
+  <title>Agentpass</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="m8 10 6 6-6 6m9 0h7"/></svg>Agentpass</div>
+    <span id="status" role="status">Checking invitation…</span>
+    <button id="files" hidden aria-controls="panel" aria-expanded="false">Files</button>
+  </header>
+  <main id="welcome">
+    <section class="card">
+      <div class="eyebrow">Session invitation</div>
+      <h1 id="title">Connect to an agent</h1>
+      <p id="intro">Checking the link…</p>
+      <p id="address"></p>
+      <button id="start" class="primary" hidden>Start session <span>→</span></button>
+    </section>
+  </main>
+  <main id="workspace" hidden>
+    <section id="chat" aria-label="Chat">
+      <div id="scroll"><div id="messages"><div id="empty"><h1>What are we working on?</h1><p>Ask a question or add a file to the Inbox.</p></div></div></div>
+      <div id="bottom">
+        <p id="feedback" role="alert"></p>
+        <form id="composer">
+          <textarea id="prompt" rows="2" maxlength="65536" aria-label="Message agent" placeholder="Message the agent…"></textarea>
+          <div class="row"><span id="agent">Agent</span><button class="primary" id="send" disabled>Send ↑</button><button type="button" id="stop" hidden>Stop ■</button></div>
+        </form>
+      </div>
+    </section>
+    <aside id="panel" hidden>
+      <div class="row"><h2>Files</h2><button class="quiet" id="close" aria-label="Close files">×</button></div>
+      <h3>Inbox</h3><div id="inbox"></div>
+      <button id="drop">Drop files here or <u>choose files</u></button><input type="file" multiple id="picker" hidden>
+      <div class="row"><h3>Outbox</h3><button class="quiet" id="refresh" aria-label="Refresh files">↻</button></div>
+      <div id="outbox"></div><p id="file-status" role="status"></p>
+    </aside>
+  </main>
+</body>
+</html>

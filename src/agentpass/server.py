@@ -1,0 +1,143 @@
+"""The browser controls a session, never an arbitrary ACP method or host command."""
+
+import asyncio
+import re
+import secrets
+from pathlib import Path
+
+from aiohttp import web
+
+from .guest_files import MAX_BYTES, valid
+from .session import Session
+
+STATIC = Path(__file__).with_name("static")
+
+
+def application(session: Session, invite: str, origin: str):
+    key = None
+    transfer = asyncio.Lock()
+
+    @web.middleware
+    async def access(request, handler):
+        if not request.path.startswith("/api/"):
+            return await handler(request)
+        if request.headers.get("Origin", origin) != origin:
+            raise web.HTTPForbidden()
+        if request.method == "OPTIONS":
+            return web.Response(status=204)
+        expected = invite if request.path in ("/api/invite", "/api/start") else key
+        auth = request.headers.get("Authorization", "")
+        if not expected or not secrets.compare_digest(auth.encode(), f"Bearer {expected}".encode()):
+            raise web.HTTPUnauthorized()
+        return await handler(request)
+
+    async def headers(request, response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.path.startswith("/api/"):
+            response.headers.update(
+                {
+                    "Cache-Control": "no-store",
+                    "Vary": "Origin",
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                    "X-Accel-Buffering": "no",
+                }
+            )
+
+    async def inspect(request):
+        return web.json_response({"instance": session.box.instance, "claimed": key is not None})
+
+    async def start(request):
+        nonlocal key
+        # The browser supplies a fresh random session key. Retrying after losing the
+        # HTTP response is safe, but the invite alone cannot reconnect a second client.
+        candidate = await request.read()
+        if not re.fullmatch(rb"[0-9a-f]{64}", candidate):
+            raise web.HTTPBadRequest()
+        if key is None:
+            key = candidate.decode()
+            session.start()
+        elif not secrets.compare_digest(key.encode(), candidate):
+            raise web.HTTPConflict()
+        return web.Response(status=204)
+
+    async def events(request):
+        cursor = request.query.get("after", "0")
+        if not re.fullmatch(r"[0-9]{1,16}", cursor) or int(cursor) > session.history.seq:
+            raise web.HTTPBadRequest()
+        response = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
+        await response.prepare(request)
+        try:
+            async for batch in session.history.stream(int(cursor)):
+                await response.write(batch)
+                if session.state == "closed":
+                    break
+        except ConnectionError:
+            pass  # Losing a reader must not cancel a turn.
+        return response
+
+    async def prompt(request):
+        try:
+            text = (await request.read()).decode().strip()
+        except UnicodeDecodeError as exc:
+            raise web.HTTPBadRequest() from exc
+        if not text or len(text) > 65536:
+            raise web.HTTPBadRequest()
+        if not session.prompt(text):
+            raise web.HTTPConflict()
+        return web.Response(status=202)
+
+    async def cancel(request):
+        await session.cancel()
+        return web.Response(status=204)
+
+    async def files(request):
+        if session.state not in ("ready", "busy"):
+            raise web.HTTPConflict()
+        action = {"/api/files": "list", "/api/inbox": "put", "/api/outbox": "get"}[request.path]
+        name = request.query.get("name", "")
+        if action != "list" and not valid(name):
+            raise web.HTTPBadRequest()
+        async with transfer:
+            data = await request.read() if action == "put" else b""
+            try:
+                result = await session.box.files(action, name, data)
+            except (OSError, ValueError, AttributeError) as exc:
+                raise web.HTTPBadGateway(text="File operation failed") from exc
+        if action == "list":
+            return web.json_response(result)
+        if action == "put":
+            return web.Response(status=201)
+        return web.Response(
+            body=result,
+            content_type="application/octet-stream",
+            headers={"Content-Disposition": "attachment"},
+        )
+
+    async def index(request):
+        return web.FileResponse(STATIC / "index.html")
+
+    async def shutdown(app):
+        await session.close()
+
+    app = web.Application(middlewares=[access], client_max_size=MAX_BYTES)
+    app.on_response_prepare.append(headers)
+    app.on_shutdown.append(shutdown)
+    app.add_routes(
+        [
+            web.get("/api/invite", inspect),
+            web.post("/api/start", start),
+            web.get("/api/events", events),
+            web.post("/api/prompt", prompt),
+            web.post("/api/cancel", cancel),
+            web.get("/api/files", files),
+            web.post("/api/inbox", files),
+            web.get("/api/outbox", files),
+        ]
+    )
+    if (STATIC / "index.html").is_file():
+        app.router.add_get("/", index)
+        app.router.add_static("/", STATIC)
+    return app
