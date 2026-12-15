@@ -149,3 +149,7 @@ uv run python -m dev.verify_proxy
 ```
 
 Build the page before packaging if you want local serving. The static build includes third-party license notices. Do not publish the repository root as the site.
+
+## License
+
+[Apache License 2.0](LICENSE).

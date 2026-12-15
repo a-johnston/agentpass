@@ -2,6 +2,8 @@
 name = "agentpass"
 version = "0.1.0"
 description = "Share a conversation with a Devbox agent by link"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.16"
 dependencies = ["agent-client-protocol>=1.1,<2", "aiohttp>=3.12,<4"]
 
