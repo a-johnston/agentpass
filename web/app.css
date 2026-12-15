@@ -6,8 +6,10 @@ body { height:100dvh; margin:0; display:flex; flex-direction:column; background:
 header,.row,.file,.brand { display:flex; align-items:center; gap:12px }
 header { padding:14px 24px; border-bottom:1px solid var(--rule); min-height:68px }
 .brand { font-weight:700; letter-spacing:-.03em; font-size:1.15rem; gap:9px }
-svg { width:30px; fill:var(--accent) }
-svg path { stroke:var(--on); stroke-width:2.5; fill:none; stroke-linecap:round }
+.brand svg { width:30px; fill:var(--accent) }
+.brand path { stroke:var(--on); stroke-width:2.5; fill:none; stroke-linecap:round }
+.repo-link { display:grid; place-items:center; flex:none; width:34px; height:34px; border-radius:6px; color:var(--muted) }
+.repo-link:is(:hover,:focus-visible) { color:var(--ink); background:var(--soft) }
 #status,#agent,small,.notice,#file-status,.quiet { font-size:.85rem; color:var(--muted) }
 #status { margin-left:auto; display:flex; align-items:center; gap:7px }
 #status::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
@@ -82,3 +84,4 @@ h3 { margin:24px 0 10px }
 #uploads small { font-variant-numeric:tabular-nums }
 #uploads .failure { white-space:normal; max-width:55%; text-align:right }
 @media(max-width:760px) { #panel { position:absolute; inset:0 0 0 auto; box-shadow:-10px 0 40px #0001 } header { padding:10px 14px; gap:8px } #messages,#bottom { padding:14px } #status { font-size:.75rem } .brand { font-size:1rem } }
+@media(max-width:370px) { .brand svg { display:none } #files { padding-inline:9px } }
