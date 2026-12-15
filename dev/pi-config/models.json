@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "fixture": {
+      "baseUrl": "http://127.0.0.1:8099/v1",
+      "api": "openai-completions",
+      "apiKey": "dummy",
+      "models": [
+        { "id": "mock-1", "name": "Scripted model", "contextWindow": 32768, "maxTokens": 4096 }
+      ]
+    }
+  }
+}

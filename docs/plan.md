@@ -14,7 +14,10 @@ Exit test: open one link, explicitly connect, upload a note, ask the agent to re
 
 ## 2. Make Devbox provisionable
 
-Work upstream in Devbox. Add public repository inputs separate from host paths and build policy (record the resolved revision; no implicit execution of untrusted manifests). Separate curated configuration from shared credentials. Support per-instance provider config, enforceable network profiles, machine-readable file operations and explicit retention of workspace, conversations and exchanged files. Today removing a container loses its inbox/outbox, and the Pi ACP adapter cannot load a prior ACP session. Test actual isolation on the deployment engine, not only config parsing.
+1. **Instance configuration.** `devbox new --private-config DIR` seeds allowlisted harness files without consulting the personal template, sharing credential directories or forwarding secrets. Use `dev/pi-config` and the guest-loopback model to prove the flow with real Pi. The launcher stays independent of the provider's config format.
+2. **Repository inputs.** Accept public repositories separately from host paths and build policy. Record the resolved revision; no implicit execution of untrusted manifests.
+3. **File exchange and recovery.** Add machine-readable file operations and explicit retention of workspace, conversations and exchanged files. Today removing a container loses its inbox/outbox, and the Pi ACP adapter cannot load a prior ACP session.
+4. **Isolation.** Implement enforceable network profiles and test actual isolation on the deployment engine, not only config parsing. Private configuration alone is not network isolation.
 
 ## 3. Launch from a preset
 

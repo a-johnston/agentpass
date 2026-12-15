@@ -39,19 +39,15 @@ The Files pane exchanges regular files up to 16 MiB each. Inbox uploads do not o
 
 ## Test real Pi against scripted inference
 
-Use a fresh, local-only scratch instance. Build the image beforehand if needed. No modifications to Pi or Devbox are required.
+With a running container engine and a Devbox version supporting `new --private-config DIR` on `PATH`, run:
 
 ```sh
-devbox new pi --no-project --no-config --acp --json
-# Replace blue below with the returned ID.
-devbox put blue dev/mock_server.py
-devbox exec blue mkdir -p /home/agent/.pi/agent
-devbox exec blue sh -c 'printf "%s\n" "$1" > /home/agent/.pi/agent/models.json' sh '{"providers":{"fixture":{"baseUrl":"http://127.0.0.1:8099/v1","api":"openai-completions","apiKey":"dummy","models":[{"id":"mock-1","name":"Mock","contextWindow":32768,"maxTokens":4096}]}}}'
-devbox exec blue sh -c 'printf "%s\n" "$1" > /home/agent/.pi/agent/settings.json' sh '{"defaultProvider":"fixture","defaultModel":"mock-1"}'
-devbox exec blue python3 /devbox/inbox/mock_server.py
+uv run python -m dev.pi_fixture
 ```
 
-Leave that running and start `uv run agentpass --instance blue` from another terminal. Keep the link local. Upload `note.txt` and send **multi**: the fixture requests a real `read`, then a real `write` to `/devbox/outbox/report.txt`. Other exact prompts: `read`, `write`, `bash` (runs `pwd`), `long`, `slow`, `think`, `error`; otherwise text is echoed. Reasoning visibility depends on the harness. Stop both foreground processes and remove the scratch instance yourself when done.
+This development command owns a fresh scratch instance. It runs `devbox new pi --no-project --private-config dev/pi-config --acp --json`, then feeds `dev/mock_server.py` to Python inside the guest. The model endpoint is guest loopback only. No provider account, desktop inference server, project mount or shared login is needed. The config directory contains a single dummy provider and default model selection. Devbox copies those files before startup; Agentpass doesn't edit Pi's home.
+
+Keep the link local. Upload `note.txt` and send **multi**: the fixture requests a real `read`, then a real `write` to `/devbox/outbox/report.txt`. Other exact prompts: `read`, `write`, `bash` (runs `pwd`), `long`, `slow`, `think`, `error`; otherwise text is echoed. Reasoning visibility depends on the harness. Ctrl+C removes only this fixture's container. Devbox retains saved state for separate `devbox cleanup`; its inbox and outbox disappear on removal. Normal `agentpass --instance` never owns a container.
 
 ## Checks
 
@@ -63,6 +59,8 @@ npm test
 npm run build
 # Optional: after installing Playwright's Chromium, or with CHROMIUM_BIN set
 uv run --with playwright python -m dev.smoke
+# Same flow with real Pi, including the read/write tool round trip:
+uv run --with playwright python -m dev.smoke --pi
 ```
 
 Build the page before packaging if you want local serving. The static build includes third-party license notices. Do not publish the repository root as the site.

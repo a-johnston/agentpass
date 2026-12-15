@@ -115,4 +115,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8099)
     args = parser.parse_args()
-    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        print("Ready", flush=True)
+        server.serve_forever()
