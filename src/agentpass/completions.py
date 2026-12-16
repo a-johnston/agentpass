@@ -3,7 +3,7 @@
 import json
 import re
 
-MAX_TOKENS = 4096
+DEFAULT_MAX_TOKENS = 4096
 
 
 def require(condition):
@@ -75,7 +75,7 @@ def message(item):
         require(part["type"] == "text" and isinstance(part["text"], str))
 
 
-def completion(raw, alias, preset):
+def completion(raw, alias, preset, *, max_tokens=DEFAULT_MAX_TOKENS):
     """Validate on the trusted side and re-encode; never forward the original bytes."""
     body = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     fields(
@@ -85,8 +85,8 @@ def completion(raw, alias, preset):
     if "stream_options" in body:
         fields(body["stream_options"], {"include_usage"})
         require(isinstance(body["stream_options"]["include_usage"], bool))
-    tokens = body.get("max_completion_tokens", MAX_TOKENS)
-    require(type(tokens) is int and 0 < tokens <= MAX_TOKENS)
+    tokens = body.get("max_completion_tokens", max_tokens)
+    require(type(tokens) is int and 0 < tokens <= max_tokens)
     messages = body["messages"]
     require(isinstance(messages, list) and 0 < len(messages) <= 4096)
     for item in messages:

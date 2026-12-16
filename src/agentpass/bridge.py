@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .completions import MAX_TOKENS
+from .completions import DEFAULT_MAX_TOKENS
 from .gateway import Grant
 from .links import web_url
 
@@ -41,8 +41,11 @@ class Bridge:
         if not isinstance(entry, dict) or not required <= entry.keys() <= required | {
             "label",
             "context_window",
+            "max_tokens",
         }:
-            raise ValueError("Expected bridge origin, preset, key_file and optional label and context_window")
+            raise ValueError(
+                "Expected bridge origin, preset, key_file and optional label, context_window and max_tokens"
+            )
         for name in required | {"label"}:
             value = entry.get(name, "Local model")
             if (
@@ -56,8 +59,12 @@ class Bridge:
         window = entry.get("context_window", 32768)
         if type(window) is not int or not 8192 <= window <= 1048576:
             raise ValueError("Expected bridge context_window between 8192 and 1048576 tokens")
+        limit = entry.get("max_tokens", DEFAULT_MAX_TOKENS)
+        if type(limit) is not int or not 1 <= limit <= 32768 or limit >= window:
+            raise ValueError("Expected bridge max_tokens between 1 and 32768 and below context_window")
         key = _key(directory / Path(entry["key_file"]).expanduser())
-        return cls(Grant(origin, ALIAS, entry["preset"], key), entry.get("label", "Local model"), window)
+        grant = Grant(origin, ALIAS, entry["preset"], key, max_tokens=limit)
+        return cls(grant, entry.get("label", "Local model"), window)
 
     def serve(self):
         # No discovery, catalog access or upstream connection until a completion.
@@ -70,7 +77,7 @@ class Bridge:
             "id": ALIAS,
             "name": self.label,
             "contextWindow": self.context_window,
-            "maxTokens": MAX_TOKENS,
+            "maxTokens": self.grant.max_tokens,
         }
         provider = {
             "baseUrl": "http://127.0.0.1:8099/v1",

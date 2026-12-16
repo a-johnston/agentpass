@@ -6,6 +6,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from agentpass.completions import DEFAULT_MAX_TOKENS
 from agentpass.gateway import gateway
 from agentpass.presets import load
 from agentpass.server import application
@@ -36,7 +37,11 @@ def config(tmp_path):
     return path
 
 
-async def test_private_settings_not_in_invite_or_seed(config):
+@pytest.mark.parametrize("limit", [None, 32768])
+async def test_private_settings_not_in_invite_or_seed(config, limit):
+    if limit is not None:
+        with config.open("a") as source:
+            source.write(f"max_tokens = {limit}\n")
     target = load("work", config)
     session = Session(target)
     async with TestClient(TestServer(application(session, "i", "https://app.example"))) as client:
@@ -51,6 +56,7 @@ async def test_private_settings_not_in_invite_or_seed(config):
         [model] = provider["models"]
         assert model["id"] == settings["defaultModel"] == "session-model"
         assert model["contextWindow"] == 65536
+        assert model["maxTokens"] == target.model.grant.max_tokens == (limit or DEFAULT_MAX_TOKENS)
         public = repr((target, target.model, info, models, settings))
         for hidden in (KEY, "private-preset", "pc.example", "secret"):
             assert hidden not in public
@@ -66,6 +72,11 @@ async def test_private_settings_not_in_invite_or_seed(config):
         ("private-preset", ""),
         ("65536", "false"),
         ("65536", "4096"),
+        ("65536", '65536\nmax_tokens = "32768"'),
+        ("65536", "65536\nmax_tokens = true"),
+        ("65536", "65536\nmax_tokens = 0"),
+        ("65536", "65536\nmax_tokens = 32769"),
+        ("65536", "32768\nmax_tokens = 32768"),
         ("key_file", "api_key"),
         ('inference = "bridge"', 'inference = "scripted"'),
         ("[work.bridge]", "[other.bridge]"),
@@ -100,14 +111,15 @@ async def test_configured_bridge_only_connects_for_valid_inference(config):
     seen = []
 
     async def complete(request):
-        seen.append((request.path, request.headers.get("Authorization"), (await request.json())["model"]))
+        body = await request.json()
+        seen.append((request.path, request.headers.get("Authorization"), body))
         raise web.HTTPServiceUnavailable(text="sensitive upstream diagnostics")
 
     app = web.Application()
     app.router.add_route("*", "/{rest:.*}", complete)
     async with TestServer(app) as upstream:
         origin = str(upstream.make_url("/").origin())
-        config.write_text(CONFIG.replace("https://pc.example", origin))
+        config.write_text(CONFIG.replace("https://pc.example", origin) + "max_tokens = 32768\n")
         target = load("work", config)
         async with target.model.serve() as grant, gateway((sys.executable,), grant, port=0) as port:
             async with aiohttp.ClientSession(f"http://127.0.0.1:{port}") as client:
@@ -120,6 +132,11 @@ async def test_configured_bridge_only_connects_for_valid_inference(config):
                 assert (await client.post("/v1/chat/completions", json=data)).status == 400
                 assert not seen
                 data["model"] = "session-model"
-                reply = await client.post("/v1/chat/completions", json=data)
-                assert reply.status == 503 and "sensitive" not in await reply.text()
-                assert seen == [("/v1/chat/completions", f"Bearer {KEY}", "private-preset")]
+                too_large = data | {"max_completion_tokens": 32769}
+                assert (await client.post("/v1/chat/completions", json=too_large)).status == 400
+                assert not seen
+                for request in (data, data | {"max_completion_tokens": 32768}):
+                    reply = await client.post("/v1/chat/completions", json=request)
+                    assert reply.status == 503 and "sensitive" not in await reply.text()
+                forwarded = data | {"model": "private-preset", "max_completion_tokens": 32768, "store": False}
+                assert seen == [("/v1/chat/completions", f"Bearer {KEY}", forwarded)] * 2

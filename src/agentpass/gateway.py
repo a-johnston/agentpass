@@ -8,11 +8,13 @@ import aiohttp
 
 from . import adapter
 from .adapter import MAX_REQUEST, frame
-from .completions import completion
+from .completions import DEFAULT_MAX_TOKENS, completion
 from .links import web_url
 from .pipe import adapter_pipe
 
 MAX_RESPONSE = 16 * 1024 * 1024
+MAX_ERROR = 8192
+OVERFLOW = {"code": "context_length_exceeded", "message": "Request exceeds the context window."}
 ERRORS = {
     400: "Unsupported completion request",
     409: "Model busy",
@@ -28,10 +30,39 @@ class Grant:
     alias: str
     preset: str
     key: str = field(repr=False)
+    max_tokens: int = DEFAULT_MAX_TOKENS
 
     @property
     def endpoint(self):
         return web_url(self.origin, origin_only=True) + "/v1/chat/completions"
+
+
+class ContextOverflow(ValueError):
+    pass
+
+
+def is_context_overflow(body):
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return False
+    message = error.get("message")
+    # Basalt Chat Completions reports this wording without a code.
+    return error.get("code") == OVERFLOW["code"] or (
+        isinstance(message, str) and message.startswith("request exceeds the context window:")
+    )
+
+
+async def context_overflow(response):
+    if response.status not in (400, 413) or response.content_type != "application/json":
+        return False
+    try:
+        await response.content.readexactly(MAX_ERROR + 1)
+    except asyncio.IncompleteReadError as exc:
+        try:
+            return is_context_overflow(json.loads(exc.partial))
+        except (ValueError, RecursionError):
+            pass
+    return False
 
 
 async def events(response, alias):
@@ -51,6 +82,8 @@ async def events(response, alias):
             yield b"data: [DONE]\n\n"
             return
         event = json.loads(data)
+        if is_context_overflow(event):
+            raise ContextOverflow
         if not isinstance(event, dict) or "error" in event or not isinstance(event.get("choices"), list):
             raise ValueError("Invalid completion chunk")
         chunk = {key: event[key] for key in ("id", "created", "object", "choices", "usage") if key in event}
@@ -60,16 +93,19 @@ async def events(response, alias):
 
 
 async def complete(client, grant, raw, writer):
-    started = False
+    started = overflow = False
     try:
-        payload = completion(raw, grant.alias, grant.preset)
+        payload = completion(raw, grant.alias, grant.preset, max_tokens=grant.max_tokens)
     except (ValueError, RecursionError):
         error = 400
     else:
         try:
             async with client.post(grant.endpoint, data=payload, allow_redirects=False) as response:
                 if response.status != 200:
+                    overflow = await context_overflow(response)
                     error = response.status if response.status in ERRORS else 502
+                    if overflow:
+                        error = 400
                 elif response.content_type != "text/event-stream":
                     error = 502
                 else:
@@ -80,12 +116,14 @@ async def complete(client, grant, raw, writer):
                         writer.write(frame(chunk))
                         await writer.drain()
                     error = None
+        except ContextOverflow:
+            overflow, error = True, 400
         except TimeoutError:
             error = 504
         except (aiohttp.ClientError, ValueError, RecursionError):
             error = 502
     if error:
-        body = json.dumps({"error": {"message": ERRORS[error]}}).encode()
+        body = json.dumps({"error": OVERFLOW if overflow else {"message": ERRORS[error]}}).encode()
         if started:
             writer.write(frame(b"data: " + body + b"\n\n"))
         else:

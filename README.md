@@ -4,7 +4,7 @@ Share one conversation with a Devbox agent. Attach to a dedicated existing insta
 
 **Development preview, not a sandbox.** Use only a dedicated, guest-safe instance and trusted testers. Giving someone this link can give them code execution with the files, credentials and network access of that instance. `--no-project` alone does not disable Devbox's shared login. Do not point this at your personal development environment.
 
-See the [design](docs/design.md) and [delivery plan](docs/plan.md).
+See the [design](docs/design.md) and [delivery plan](docs/plan.md). For a dedicated runner on Proxmox VE, see the [VM installer](docs/proxmox.md).
 
 ## Try the browser without Devbox or a GPU
 
@@ -87,10 +87,11 @@ origin = "http://127.0.0.1:8090"
 preset = "my-preset"
 key_file = "bridge.key"
 label = "Local model"
-context_window = 32768
+context_window = 131072
+max_tokens = 32768
 ```
 
-Run `uv run agentpass --preset desktop --config /path/to/presets.toml`. The origin is the **bridge**, not the browser's API origin; omit `/v1`. HTTP is accepted only on loopback. The key path is relative to the TOML file unless absolute. `label` is public (default `Local model`). Set `context_window` to the model's actual text context (default 32,768); output is capped at 4,096 tokens per call.
+Run `uv run agentpass --preset desktop --config /path/to/presets.toml`. The origin is the **bridge**, not the browser's API origin; omit `/v1`. HTTP is accepted only on loopback. The key path is relative to the TOML file unless absolute. `label` is public (default `Local model`). Set `context_window` to the model's actual text context (default 32,768). `max_tokens` sets the per-call completion budget advertised to Pi and enforced by the gateway (default 4,096; up to 32,768 and below `context_window`). Input and completion share the context, so choose a budget that leaves room for the conversation. Recognized context-overflow errors are relayed as a fixed error Pi can use to compact and retry, without exposing the backend's diagnostics.
 
 The launcher validates the selected configuration and reads the key before printing an invitation. It does not query the catalog or start a model. The **first prompt** requests the selected preset. The guest sees only `session-model`, a dummy key and its own loopback adapter. Upstream credentials, origin and preset ID are not included in the guest seed or invitation. No fallback to another model on errors. Restart the launcher to pick up key or config changes.
 

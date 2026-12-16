@@ -9,8 +9,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from agentpass.adapter import MAX_REQUEST, frame
-from agentpass.completions import MAX_TOKENS, completion
-from agentpass.gateway import Grant, gateway, relay
+from agentpass.completions import DEFAULT_MAX_TOKENS, completion
+from agentpass.gateway import MAX_ERROR, Grant, gateway, relay
 
 REQUEST = {"model": "local", "stream": True, "messages": [{"role": "user", "content": "hello"}]}
 CHAT = "/v1/chat/completions"
@@ -68,7 +68,12 @@ async def test_real_adapter_streams_with_fixed_endpoint_identity_and_headers():
         assert (method, path) == ("POST", CHAT)
         assert headers["Authorization"] == "Bearer host-secret"
         assert "Cookie" not in headers and "X-Forwarded-For" not in headers
-        assert body == {**REQUEST, "model": "private", "max_completion_tokens": MAX_TOKENS, "store": False}
+        assert body == {
+            **REQUEST,
+            "model": "private",
+            "max_completion_tokens": DEFAULT_MAX_TOKENS,
+            "store": False,
+        }
 
 
 @pytest.mark.parametrize(
@@ -80,7 +85,7 @@ async def test_real_adapter_streams_with_fixed_endpoint_identity_and_headers():
         {"url": "https://other.invalid/"},
         {"backend_options": {}},
         {"max_completion_tokens": True},
-        {"max_completion_tokens": MAX_TOKENS + 1},
+        {"max_completion_tokens": DEFAULT_MAX_TOKENS + 1},
         {"max_tokens": 1},
         {"stream_options": {"include_usage": True, "other": 1}},
         {"messages": []},
@@ -171,6 +176,48 @@ async def test_errors_are_local_no_redirect_or_diagnostic_passthrough():
                 body = await response.read()
                 assert b"secret" not in body and b"error" in body and DONE not in body
         assert paths == [CHAT] * 6
+
+
+async def test_context_overflow_is_recognisable_without_exposing_backend_details():
+    basalt = {
+        "error": {"type": "invalid_request_error", "message": "request exceeds the context window: secret"}
+    }
+    coded = {"error": {"code": "context_length_exceeded", "message": "secret", "param": "private"}}
+    event = b"data: " + json.dumps(coded).encode() + b"\n\n"
+    cases = [
+        (web.json_response(basalt, status=400), 400, True),
+        (web.json_response(coded, status=413), 400, True),
+        (web.Response(headers=SSE, body=event), 400, True),
+        (web.Response(headers=SSE, body=FIRST + event), 200, True),
+        (web.json_response({"error": {"message": "secret"}}, status=400), 400, False),
+        (web.json_response(coded, status=503), 503, False),
+        (web.json_response(coded | {"extra": "x" * MAX_ERROR}, status=400), 400, False),
+    ]
+    replies = iter(reply for reply, _, _ in cases)
+
+    async def handle(request):
+        return next(replies)
+
+    async with (
+        asyncio.timeout(8),
+        upstream(handle) as grant,
+        gateway(PYTHON, grant, port=0) as port,
+        aiohttp.ClientSession(url(port)) as guest,
+    ):
+        for _, status, overflow in cases:
+            async with guest.post(CHAT, json=REQUEST) as response:
+                assert response.status == status
+                body = await response.read()
+                assert b"secret" not in body and b"private" not in body and DONE not in body
+                data = body.strip().split(b"\n\ndata: ")[-1] if status == 200 else body
+                error = json.loads(data)["error"]
+                if overflow:
+                    assert error == {
+                        "code": "context_length_exceeded",
+                        "message": "Request exceeds the context window.",
+                    }
+                else:
+                    assert "code" not in error and "context window" not in error["message"]
 
 
 async def test_client_abort_during_startup_frees_slot_and_shutdown_revokes_live_stream():

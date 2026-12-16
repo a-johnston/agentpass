@@ -34,7 +34,9 @@ The operator can repeat `--cors-origin` for allowed static origins or explicitly
 
 **Today:** managed Pi uses `devbox new --network none` with either a scripted model on the launcher host or an authenticated `llm-launcher --bridge` origin. Guest loopback serves the model adapter and, only with `network = "proxy"`, a separate CONNECT adapter. The CLI and development shortcut use the same on-demand provisioning path. Neither the container nor its inference pipe exists before redemption. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
 
-**Proposed deployment:** keep model access independent of internet access. Run foreground Agentpass in a trusted LXC, and Devbox with rootless Podman in a disposable runner VM. Start with one active invitation per runner. Guest root is not a separate kernel boundary. Agentpass initiates the authenticated runner connection; do not expose the runner's management interface to the guest.
+**Single-VM deployment:** the [Proxmox installer](proxmox.md) puts foreground Agentpass and rootless Devbox in one dedicated VM and leaves inference external.
+
+**Proposed split deployment:** keep model access independent of internet access. Run foreground Agentpass in a trusted LXC, and Devbox with rootless Podman in a disposable runner VM. Start with one active invitation per runner. Guest root is not a separate kernel boundary. Agentpass initiates the authenticated runner connection; do not expose the runner's management interface to the guest.
 
 ```text
 Guest Pi → 127.0.0.1:8099 → guest adapter ═ separate Devbox exec stdio ═ Agentpass gateway → PC bridge
@@ -49,7 +51,7 @@ The adapter and every byte from it are untrusted. The trusted gateway runs in th
 
 - Accept only Chat Completions for the configured alias. Validate text messages, tool definitions/calls/results and supported generation options. Reject remote media, arbitrary backend options, unknown operations and model changes. Serve any required model metadata locally, not from the upstream catalog.
 - Construct a fresh `POST /v1/chat/completions` to the fixed upstream. Substitute the actual preset and inject the bridge credential here only. Do not forward client headers, URLs, credentials, redirects or upstream diagnostic bodies. The fixture uses a random key and authenticated host-loopback mock. Bridge mode reads a private, operator-owned key file once. It requires HTTPS or a loopback origin (e.g. the local end of an operator-managed SSH forward). The gateway sends only the pinned preset and remaps streamed model names back to the guest alias.
-- Allow a single in-flight request per pipe, up to 4 MiB of request JSON, 4,096 requested completion tokens and 16 MiB of upstream SSE. Stream with backpressure; abort if Pi disconnects or the grant closes. Browser reconnects do not cancel inference. Allow for cold model startup, surface busy (409) and unavailable (503) separately, and never silently switch presets. Request limits are not session timeouts or cumulative quotas.
+- Allow a single in-flight request per pipe, up to 4 MiB of request JSON, a per-call completion budget (4,096 by default, configurable up to 32,768 for bridge presets), and 16 MiB of upstream SSE. Stream with backpressure; abort if Pi disconnects or the grant closes. Browser reconnects do not cancel inference. Allow for cold model startup, surface busy (409) and unavailable (503) separately, and never silently switch presets. Normalize recognized context-overflow errors to a fixed code and message so Pi can recover; do not forward the upstream error body. Request limits are not session timeouts or cumulative quotas.
 - Revoke the grant and cancel outstanding inference before stopping the owned guest. A broken stream cannot acquire a fresh grant. A browser reconnect alone does not provision anything.
 
 ### Optional public web access
