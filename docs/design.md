@@ -30,6 +30,8 @@ One recipient listener can serve multiple invitations. Its registry indexes invi
 
 A claim binds one invitation to one browser key before starting any asynchronous work. Both checks and the binding run without yielding on the listener's event loop. Only a retry of the same pair succeeds. A conflicting key doesn't spend a fresh invitation. A failed or naturally closed session stays bound for terminal event replay unless the operator terminates access; it cannot start again.
 
+The registry can limit active sessions and simultaneous guest provisioning independently. Check both limits at claim, after handling retries and conflicts. A full host returns `503` with `Retry-After` without spending the invitation or reserving the browser key. Existing Devboxes skip provisioning. The active slot covers startup through cleanup, not terminal replay. Neither limit reserves upstream inference capacity.
+
 Each session owns its ACP process, active turn, ordered history and file-transfer lock. A blocked upload or cancellation in one conversation doesn't block another. Each managed session provisions a distinct guest; attaching to an existing Devbox doesn't isolate its files from other users of that instance. Listener shutdown invalidates both credential indexes and rejects late claims before closing all sessions concurrently.
 
 ## Operator management

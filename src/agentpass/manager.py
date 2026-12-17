@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .devbox import Devbox
 from .presets import Preset, config_path, load_all
-from .registry import Invitation, Registry
+from .registry import Capacity, Invitation, Registry
 from .settings import InstanceSettings, PresetSettings
 
 
@@ -58,6 +58,9 @@ class Manager:
 
     def reload(self) -> None:
         self._catalog = load_all(self._path)
+
+    def capacity(self) -> Capacity:
+        return self._registry.capacity()
 
     def presets(self) -> tuple[PresetSettings, ...]:
         return _settings(self._catalog)

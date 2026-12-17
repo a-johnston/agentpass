@@ -37,8 +37,25 @@ class Invitation:
         return self.session is not None or self.ended == "terminated"
 
 
+class AtCapacity(Exception):
+    """The invitation is still valid and can be retried."""
+
+
+@dataclass(frozen=True)
+class Capacity:
+    active: int
+    max_sessions: int | None
+    provisioning: int
+    max_provisioning: int | None
+
+
 class Registry:
-    def __init__(self):
+    def __init__(self, *, max_sessions: int | None = None, max_provisioning: int | None = None):
+        for limit in (max_sessions, max_provisioning):
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValueError("Session and provisioning limits must be positive integers")
+        self._max_sessions = max_sessions
+        self._max_provisioning = max_provisioning
         self._records: dict[str, Invitation] = {}
         self._invitations: dict[bytes, Invitation] = {}
         self._sessions: dict[bytes, Invitation] = {}
@@ -73,6 +90,17 @@ class Registry:
         record = self._sessions.get(_digest(key))
         return record.session if record and not record.ended else None
 
+    def capacity(self) -> Capacity:
+        active = provisioning = 0
+        for record in self._sessions.values():
+            session = record.session
+            # Terminal history can outlive the guest, and cleanup can outlive the closed event.
+            if session is not None and not session.agent.done():
+                active += 1
+                if session.state == "provisioning":
+                    provisioning += 1
+        return Capacity(active, self._max_sessions, provisioning, self._max_provisioning)
+
     def claim(self, invitation: Invitation, key: str) -> bool:
         # No await between checking both sides and binding them on the server's event loop.
         # Revocation or shutdown can race an authenticated request still reading its body.
@@ -88,6 +116,17 @@ class Registry:
             return existing is invitation  # Retry after a lost response.
         if invitation.session is not None:
             return False
+        # Only a new binding consumes capacity. Reject rather than queueing an unbounded
+        # number of starts or spending an invitation on a transient overload.
+        capacity = self.capacity()
+        if capacity.max_sessions is not None and capacity.active >= capacity.max_sessions:
+            raise AtCapacity
+        if (
+            isinstance(invitation.target, Preset)
+            and capacity.max_provisioning is not None
+            and capacity.provisioning >= capacity.max_provisioning
+        ):
+            raise AtCapacity
         session = Session(invitation.target)
         invitation.session = session
         self._sessions[digest] = invitation

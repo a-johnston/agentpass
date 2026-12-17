@@ -153,7 +153,9 @@ async function boot() {
       connect('starting');
     } catch (error) {
       showStatus(error.status === 409 ? '' : 'failed');
-      $('intro').textContent = error.status === 409 ? 'This invitation has already been used.' : 'Could not connect. Try again.';
+      $('intro').textContent = error.status === 409 ? 'This invitation has already been used.'
+        : error.status === 503 ? 'The host is busy. Try again in a moment.'
+        : 'Could not connect. Try again.';
       $('start').disabled = false;
     }
   };

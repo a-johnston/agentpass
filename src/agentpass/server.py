@@ -6,7 +6,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .guest_files import MAX_BYTES, valid
-from .registry import Registry
+from .registry import AtCapacity, Registry
 
 STATIC = Path(__file__).with_name("static")
 
@@ -70,8 +70,11 @@ def application(registry: Registry, origins):
         candidate = await request.read()
         if not re.fullmatch(rb"[0-9a-f]{64}", candidate):
             raise web.HTTPBadRequest()
-        if not registry.claim(invitation, candidate.decode()):
-            raise web.HTTPConflict()
+        try:
+            if not registry.claim(invitation, candidate.decode()):
+                raise web.HTTPConflict()
+        except AtCapacity:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "5"}) from None
         return web.Response(status=204)
 
     async def events(request, session):
