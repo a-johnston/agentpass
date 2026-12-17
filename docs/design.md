@@ -2,6 +2,8 @@
 
 Agentpass is a conversation with a running agent, shared by link. A recipient needs a browser, not an account, an inference credential or a development environment. Guestpass remains the simpler choice for sharing **only inference**. Here a prompt can run programs on the operator's infrastructure.
 
+This describes the foreground launcher. The [self-hosted service plan](plan.md#self-hosted-service) covers multi-session operation and administration.
+
 ## Boundaries
 
 ```text
@@ -14,7 +16,7 @@ static page ── HTTPS, bearer auth ── foreground Agentpass ── ACP std
 * The static site can live on GitHub Pages. It renders a transcript, not a model client, IDE or container console. The operator can serve the same build locally. No browser API key for the model, tool loop, provider fallback or client-side compaction.
 * One foreground Python process holds one invitation, one session and its ordered events. No daemon or remote key administration. The operator owns DNS, TLS and any tunnel. The program binds loopback and prints a local invitation (when the frontend is bundled) and its standalone invitation key on stdout. It has no stdin prompt or dependency on a public address. Port selection and diagnostics go to stderr. It never invokes or detects a tunnel provider.
 * The process is the ACP client. Web operations are deliberately narrower than JSON-RPC; the host selects the instance, working directory and capabilities. Forward ACP session updates, not a second invented tool protocol. Do not offer the host filesystem, terminal or arbitrary MCP servers. Deny unsupported permission requests.
-* The operator selects a dedicated existing Devbox or a local named preset. The invitation exposes only a display title and public environment details. A preset is loaded once, not read from the browser or reloaded at redemption. This is not a sandbox for strangers. An agent can read anything in the guest, use its credentials, and send data over its network. Never share an ordinary development instance, shared login or sensitive network. Use isolated test environments without private data.
+* The operator selects a dedicated existing Devbox or a local named preset. The launcher resolves the preset, including defaults and any bridge credential, before issuing the invitation. The session uses that same target; redemption doesn't reread the file. Only a display title and public environment details go into the invitation. This is not a sandbox for strangers. An agent can read anything in the guest, use its credentials, and send data over its network. Never share an ordinary development instance, shared login or sensitive network. Use isolated test environments without private data.
 
 ## Building a link
 
