@@ -10,30 +10,11 @@ The goal is to configure a runner once, then issue invitations, inspect workspac
 - **One manager, several clients.** The manager owns validation, configuration changes, diagnostics and operations on the registry. The administrative CLI, Textual UI and later web admin use the same typed operations over a versioned local API on a private Unix socket. Clients don't edit TOML, run Devbox or infer session state themselves. Standalone mode uses the same core in-process without requiring a service.
 - **Separate recipient and operator access.** Keep the [recipient protocol](design.md#a-visit), including bearer credentials and link formats. Never serve administration on that listener. The optional web admin is a separate authenticated application on a private network; restarting it must not interrupt conversations.
 
-### Session settings and configuration drift
-
-Resolve the preset, its dependencies and defaults **when issuing the invitation**. The invitation owns an immutable snapshot of those settings. The session uses that same snapshot on redemption, even if the operator has since edited or deleted the preset. Preset changes affect new invitations only. Reject an invalid reload as a unit and keep the last accepted configuration.
-
-An operator must be able to inspect the full effective, non-secret configuration of any pending invitation or recorded session **without looking up the original preset**. Include the source, title, harness, root and retention permissions, network policy including allowed hosts and denied ranges, inference mode, resolved bridge origin, model preset and token budgets. Save values, not just names or a revision. For an existing Devbox, distinguish operator-supplied labels from policy Agentpass actually controls.
-
-Keep three things distinct: the public invitation summary, the operator's settings snapshot and the live credential used by the gateway. In particular, `Bridge.grant` contains the upstream bearer key. Build the operator view from explicit safe fields, never by serializing a runtime target. A credential reference can identify the configured binding; don't put key material or invitation/session tokens in settings, diffs or logs.
-
-The manager derives drift by comparing the snapshot with what it would issue from the same source **now**. Compare effective values, not TOML text or a service-wide revision. Show the result in invitation and session lists. Inspection always returns the snapshot, plus field differences when comparable:
-
-| Status | Meaning |
-|---|---|
-| Current | Effective settings match, even after unrelated edits or a change that was reverted. |
-| Changed | At least one setting differs, including values inherited from a shared bridge or default. |
-| Source missing | The original managed configuration is gone. Don't substitute another preset. |
-| Unmanaged | There was no managed source to compare, e.g. an independently supplied instance. |
-
-For example, after disabling guest sudo, an operator should be able to find affected sessions and see `allow_root: true (issued) → false (current)`. They can revoke a pending invitation or terminate a specific session and issue a replacement. **Drift is advisory**: never silently reconfigure a running guest or make a previously advertised invitation grant different access. Comparing settings does not establish that a credential is valid or that a guest is healthy.
-
 ### Delivery and verification
 
 1. **Route multiple sessions (implemented).** The HTTP tests exercise concurrent claims and isolated conversations on one listener. The standalone CLI still issues one invitation. Use the [browser smoke checks](../README.md#checks) to verify the recipient flow.
 
-2. **Add the manager and configuration inspection.** Use one resolver for issuance and comparison. Keep human-editable TOML separate from operational records. Use non-secret IDs for inspection, revocation and termination, not recipient credentials. Test a reload between issuance and redemption, a shared bridge edit, an unrelated edit, a revert, a rejected reload and source deletion. Verify the original policy still governs provisioning and the snapshot remains readable after deletion. Check that only operators see private settings and differences and that neither inspection response contains credentials.
+2. **Add the manager and configuration inspection (implemented).** The [in-process manager](design.md#operator-management) validates and reloads local configuration, reports [snapshot drift](design.md#session-settings-and-configuration-drift) and supports targeted revocation and termination. Operational records are held in memory.
 
 3. **Run as a service.** Add the local management API, CLI and unprivileged systemd user service. Bound active sessions and simultaneous provisioning separately from inference capacity. Test admission, revocation, graceful shutdown and crash recovery. A configuration reload preserves active sessions; a daemon restart does not promise ACP restoration. Reconcile only guests provably owned by the service, never by subtracting container listings.
 

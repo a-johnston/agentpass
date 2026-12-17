@@ -4,11 +4,11 @@ import os
 import shutil
 import tomllib
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .bridge import Bridge
+from .bridge import MODEL_FIELDS, Bridge, Endpoint
 from .devbox import scratch_pi
 from .egress import Policy, proxy
 from .gateway import gateway
@@ -31,6 +31,11 @@ class Preset:
         reserved = {key.casefold() for key in self._environment()}
         if any(label.casefold() in reserved for label in self.extra):
             raise ValueError("--detail cannot replace a preset's environment labels")
+
+    def for_invitation(self):
+        # Never share the scripted model's request counters or cancellation event across guests.
+        model = ScriptedModel() if isinstance(self.model, ScriptedModel) else self.model
+        return replace(self, model=model, extra=self.extra.copy())
 
     @property
     def details(self):
@@ -72,20 +77,62 @@ class Preset:
             yield box
 
 
-def load(name, path=None, *, extra=None):
+def config_path(path=None) -> Path:
     if path is None:
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         path = config / "agentpass" / "presets.toml"
-    path = Path(path).expanduser()
+    return Path(path).expanduser().absolute()
+
+
+def _read(path):
     with path.open("rb") as source:
-        entry = tomllib.load(source).get(name)
+        return tomllib.load(source)
+
+
+def _endpoints(directory, selected=None):
+    try:
+        entries = _read(directory / "bridges.toml")
+    except FileNotFoundError:
+        return {}
+    endpoints = {}
+    for name, entry in entries.items():
+        if selected is not None and name != selected:
+            continue
+        if not name.strip() or not name.isprintable():
+            raise ValueError("Expected a named bridge table")
+        endpoints[name] = Endpoint.load(entry, directory)
+    return endpoints
+
+
+def load(name, path=None, *, extra=None) -> Preset:
+    """Standalone launches validate only the selected preset and its dependencies."""
+    path = config_path(path)
+    entry = _read(path).get(name)
     if not isinstance(entry, dict):
         raise ValueError(f"No preset [{name}] in {path}")
+    bridge = entry.get("bridge")
+    endpoints = _endpoints(path.parent, bridge) if isinstance(bridge, str) else {}
+    return _resolve(name, entry, path.parent, endpoints, extra)
+
+
+def load_all(path) -> dict[str, Preset]:
+    """Resolve the complete candidate before the manager can publish any of it."""
+    directory = path.parent
+    endpoints = _endpoints(directory)
+    return {name: _resolve(name, entry, directory, endpoints) for name, entry in _read(path).items()}
+
+
+def _resolve(name, entry, directory, endpoints, extra=None):
+    if not isinstance(entry, dict) or not name.strip() or not name.isprintable():
+        raise ValueError("Expected a named preset table")
+    bridge = entry.get("bridge")
     unknown = (
         entry.keys()
         - SUPPORTED.keys()
         - {"title", "retain_files", "allow_root", "inference", "bridge", "network", "proxy"}
     )
+    if isinstance(bridge, str):
+        unknown -= MODEL_FIELDS | {"model"}
     if unknown:
         raise ValueError(f"Unknown preset fields: {', '.join(sorted(unknown))}")
     for key, value in SUPPORTED.items():
@@ -103,8 +150,15 @@ def load(name, path=None, *, extra=None):
     for key in ("retain_files", "allow_root"):
         if not isinstance(entry.get(key, False), bool):
             raise ValueError(f"Preset {key} must be true or false")
-    if entry.get("inference") == "bridge":
-        model = Bridge.load(entry.get("bridge"), path.parent)
+    if entry.get("inference") == "bridge" and isinstance(bridge, str):
+        if bridge not in endpoints:
+            raise ValueError(f"Unknown bridge for preset [{name}]")
+        options = {k: entry[k] for k in MODEL_FIELDS if k in entry}
+        model = Bridge.load({"preset": entry.get("model"), **options}, endpoints[bridge], name=bridge)
+    elif entry.get("inference") == "bridge" and isinstance(bridge, dict):
+        connection = {k: bridge[k] for k in ("origin", "key_file") if k in bridge}
+        options = {k: v for k, v in bridge.items() if k not in connection}
+        model = Bridge.load(options, Endpoint.load(connection, directory))
     elif entry.get("inference") == "scripted" and "bridge" not in entry:
         model = ScriptedModel()
     else:

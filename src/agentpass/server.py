@@ -62,7 +62,7 @@ def application(registry: Registry, origins):
             {
                 "instance": invitation.target.title,
                 "details": invitation.target.details,
-                "claimed": invitation.session is not None,
+                "claimed": invitation.claimed,
             }
         )
 

@@ -95,6 +95,38 @@ Run `uv run agentpass --preset desktop --config /path/to/presets.toml`. The orig
 
 The launcher validates the selected configuration and reads the key before printing an invitation. It does not query the catalog or start a model. The **first prompt** requests the selected preset. The guest sees only `session-model`, a dummy key and its own loopback adapter. Upstream credentials, origin and preset ID are not included in the guest seed or invitation. No fallback to another model on errors. Restart the launcher to pick up key or config changes.
 
+### Share a bridge between presets
+
+Instead of repeating the endpoint and key file in every preset, put a named connection in `bridges.toml` beside `presets.toml`:
+
+```toml
+[gpu]
+origin = "http://127.0.0.1:8090"
+key_file = "bridge.key"
+```
+
+Reference it in `presets.toml`. With a named bridge, `model` selects the exact launcher preset ID and model settings belong directly in the workspace table. Don't add a `[coding.bridge]` table as well.
+
+```toml
+[coding]
+harness = "pi"
+network = "none"
+inference = "bridge"
+bridge = "gpu"
+model = "my-preset"
+context_window = 131072
+max_tokens = 32768
+
+[review]
+harness = "pi"
+network = "none"
+inference = "bridge"
+bridge = "gpu"
+model = "another-preset"
+```
+
+The standalone CLI validates the selected preset and its dependencies. The [in-process manager](docs/design.md#operator-management) validates the whole configuration on reload. Neither mode changes a previously issued invitation when a file changes.
+
 ## Allow selected HTTPS destinations
 
 Keep `network = "none"` for inference without web access. To let tools reach approved destinations, replace that line **inside the preset table**, before any `[desktop.bridge]` heading, with:

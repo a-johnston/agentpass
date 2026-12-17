@@ -122,7 +122,7 @@ class Session:
             )
 
     def prompt(self, text):
-        if self.state != "ready":
+        if self.state != "ready" or self.box is None:
             return False
         self.history.emit("user", text=text)
         self.status("busy")
@@ -145,7 +145,19 @@ class Session:
 
     async def close(self):
         if self.agent:
+            # A prompt or upload may have authenticated but not yet finished reading its body.
+            self.box = None
             if not self.agent.cancelling() and self.state != "closed":
                 self.agent.cancel()
-            await asyncio.gather(self.agent, return_exceptions=True)
+            # A cancelled operator request must not cancel the agent a second time
+            # while it waits for the guest ID or removes the guest.
+            cleanup = asyncio.gather(self.agent, return_exceptions=True)
+            cancelled = None
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
             self._closed()
+            if cancelled is not None:
+                raise cancelled

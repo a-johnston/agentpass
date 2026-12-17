@@ -2,7 +2,7 @@
 
 Agentpass is a conversation with a running agent, shared by link. A recipient needs a browser, not an account, an inference credential or a development environment. Guestpass remains the simpler choice for sharing **only inference**. Here a prompt can run programs on the operator's infrastructure.
 
-This describes the foreground launcher and recipient API. See the [self-hosted service plan](plan.md#self-hosted-service) for persistent operation and administration.
+This describes the foreground launcher, recipient API and in-process operator interface. See the [self-hosted service plan](plan.md#self-hosted-service) for persistent operation and administration.
 
 ## Boundaries
 
@@ -28,9 +28,32 @@ The operator can repeat `--cors-origin` for allowed static origins or explicitly
 
 One recipient listener can serve multiple invitations. Its registry indexes invitation and session credentials separately by digest. Only inspection and start accept an invitation; every conversation and file request resolves its session from the browser key, never a guest ID or a shared current session.
 
-A claim binds one invitation to one browser key before starting any asynchronous work. Both checks and the binding run without yielding on the listener's event loop. Only a retry of the same pair succeeds. A conflicting key doesn't spend a fresh invitation. A failed or closed session stays bound for terminal event replay; it cannot start again.
+A claim binds one invitation to one browser key before starting any asynchronous work. Both checks and the binding run without yielding on the listener's event loop. Only a retry of the same pair succeeds. A conflicting key doesn't spend a fresh invitation. A failed or naturally closed session stays bound for terminal event replay unless the operator terminates access; it cannot start again.
 
 Each session owns its ACP process, active turn, ordered history and file-transfer lock. A blocked upload or cancellation in one conversation doesn't block another. Each managed session provisions a distinct guest; attaching to an existing Devbox doesn't isolate its files from other users of that instance. Listener shutdown invalidates both credential indexes and rejects late claims before closing all sessions concurrently.
+
+## Operator management
+
+The [manager](../src/agentpass/manager.py) is a Python interface, not a daemon or a route on the recipient listener. A host creates one `Registry`, passes it to the recipient application and uses `Manager(registry, path)` for operator actions on the same event loop. The foreground CLI uses the same resolver and registry without loading unrelated presets.
+
+The manager loads `presets.toml`, optional [shared bridges](../README.md#share-a-bridge-between-presets) and private keys as a unit. `validate()` previews the on-disk candidate without applying it. `reload()` reads and validates again, replacing the active catalog only on success. `presets()` reports the accepted settings. None of these operations contacts a guest, model or DNS server. Edit the files locally; there is no remote config writer.
+
+`issue(name)` captures the resolved launch target and an immutable, non-secret settings snapshot. `issue_instance(instance, labels=...)` records display labels, not assertions about an existing guest's policy. Both return a private invitation token once and an independent operator ID that follows the invitation through redemption. The ID grants no recipient access. Use `list_invitations()` for pending invitations, `list_sessions()` for claimed records and `inspect(id)` for either, including retired records. The registry retains records in memory only until shutdown.
+
+### Session settings and configuration drift
+
+The snapshot contains the source, resolved permissions, retention, proxy policy, inference settings and credential file reference. It survives preset deletion without reading the original files. Build it from explicit fields: `Bridge.grant` contains a bearer key and must never be serialized. Neither operator inspection nor the narrower public invitation summary includes credentials. Only operators see the bridge origin, upstream model ID, key file reference and differences.
+
+The manager compares issued settings to the same preset name in the last accepted catalog, not to the current file contents or a global revision. It compares effective values, ignoring host order, explicit defaults and bridge renames with identical bindings.
+
+| Drift | Meaning |
+|---|---|
+| `current` | Effective settings match, including after a revert. |
+| `changed` | Field differences give issued and current values, including inherited bridge settings. |
+| `source_missing` | The source preset is gone. No substitute is selected. |
+| `unmanaged` | No managed preset was associated with this invitation. |
+
+Drift is advisory. For example, disabling guest sudo exposes `allow_root: true → false` but does not remove access already granted. Changing key contents at the same path is not a settings difference. Reload supplies the new key to future invitations; existing ones keep their original credential. To withdraw access explicitly, `revoke(id)` invalidates a pending invitation, including a start request still reading its body. `await terminate(id)` invalidates both credentials of a claimed session before waiting for cleanup. Cancellation of the operator's wait must not interrupt collection and removal of a late guest. Operator termination releases the runtime target and history but preserves the settings snapshot.
 
 ## A visit
 

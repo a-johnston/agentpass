@@ -13,6 +13,8 @@ from .gateway import Grant
 from .links import web_url
 
 ALIAS = "session-model"
+DEFAULT_CONTEXT_WINDOW = 32768
+MODEL_FIELDS = {"label", "context_window", "max_tokens"}
 
 
 def _key(path):
@@ -29,42 +31,49 @@ def _key(path):
     return data.decode("ascii")
 
 
+def _text(value, name):
+    if not isinstance(value, str) or not value.isprintable() or not value or value != value.strip():
+        raise ValueError(f"Invalid bridge {name}")
+    return value
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    origin: str
+    key_file: str = field(repr=False)
+    key: str = field(repr=False)
+
+    @classmethod
+    def load(cls, entry, directory):
+        if not isinstance(entry, dict) or entry.keys() != {"origin", "key_file"}:
+            raise ValueError("Expected bridge origin and key_file")
+        origin = web_url(_text(entry["origin"], "origin"), origin_only=True)
+        path = directory / Path(_text(entry["key_file"], "key_file")).expanduser()
+        return cls(origin, str(path), _key(path))
+
+
 @dataclass(frozen=True)
 class Bridge:
     grant: Grant = field(repr=False)
     label: str
     context_window: int
+    key_file: str = field(repr=False)
+    name: str | None = None
 
     @classmethod
-    def load(cls, entry, directory):
-        required = {"origin", "preset", "key_file"}
-        if not isinstance(entry, dict) or not required <= entry.keys() <= required | {
-            "label",
-            "context_window",
-            "max_tokens",
-        }:
-            raise ValueError(
-                "Expected bridge origin, preset, key_file and optional label, context_window and max_tokens"
-            )
-        for name in required | {"label"}:
-            value = entry.get(name, "Local model")
-            if (
-                not isinstance(value, str)
-                or not value.isprintable()
-                or not value.strip()
-                or value != value.strip()
-            ):
-                raise ValueError(f"Invalid bridge {name}")
-        origin = web_url(entry["origin"], origin_only=True)
-        window = entry.get("context_window", 32768)
+    def load(cls, entry, endpoint: Endpoint, *, name=None):
+        if entry.keys() - MODEL_FIELDS - {"preset"}:
+            raise ValueError("Unknown bridge settings")
+        preset = _text(entry.get("preset"), "preset")
+        label = _text(entry.get("label", "Local model"), "label")
+        window = entry.get("context_window", DEFAULT_CONTEXT_WINDOW)
         if type(window) is not int or not 8192 <= window <= 1048576:
             raise ValueError("Expected bridge context_window between 8192 and 1048576 tokens")
         limit = entry.get("max_tokens", DEFAULT_MAX_TOKENS)
         if type(limit) is not int or not 1 <= limit <= 32768 or limit >= window:
             raise ValueError("Expected bridge max_tokens between 1 and 32768 and below context_window")
-        key = _key(directory / Path(entry["key_file"]).expanduser())
-        grant = Grant(origin, ALIAS, entry["preset"], key, max_tokens=limit)
-        return cls(grant, entry.get("label", "Local model"), window)
+        grant = Grant(endpoint.origin, ALIAS, preset, endpoint.key, max_tokens=limit)
+        return cls(grant, label, window, endpoint.key_file, name)
 
     def serve(self):
         # No discovery, catalog access or upstream connection until a completion.
