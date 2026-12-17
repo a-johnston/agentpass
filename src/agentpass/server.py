@@ -1,25 +1,34 @@
 """The browser controls a session, never an arbitrary ACP method or host command."""
 
-import asyncio
 import re
-import secrets
 from pathlib import Path
 
 from aiohttp import web
 
 from .guest_files import MAX_BYTES, valid
-from .session import Session
+from .registry import Registry
 
 STATIC = Path(__file__).with_name("static")
 
 
-def application(session: Session, invite: str, origins):
+def authorized(lookup, handler):
+    async def handle(request):
+        auth = request.headers.get("Authorization", "")
+        if not auth.startswith("Bearer ") or not auth.isascii():
+            raise web.HTTPUnauthorized()
+        subject = lookup(auth.removeprefix("Bearer "))
+        if subject is None:
+            raise web.HTTPUnauthorized()
+        return await handler(request, subject)
+
+    return handle
+
+
+def application(registry: Registry, origins):
     allowed = {origins} if isinstance(origins, str) else frozenset(origins)
-    key = None
-    transfer = asyncio.Lock()
 
     @web.middleware
-    async def access(request, handler):
+    async def cors(request, handler):
         if not request.path.startswith("/api/"):
             return await handler(request)
         origin = request.headers.get("Origin")
@@ -27,10 +36,6 @@ def application(session: Session, invite: str, origins):
             raise web.HTTPForbidden()
         if request.method == "OPTIONS":
             return web.Response(status=204)
-        expected = invite if request.path in ("/api/invite", "/api/start") else key
-        auth = request.headers.get("Authorization", "")
-        if not expected or not secrets.compare_digest(auth.encode(), f"Bearer {expected}".encode()):
-            raise web.HTTPUnauthorized()
         return await handler(request)
 
     async def headers(request, response):
@@ -52,30 +57,24 @@ def application(session: Session, invite: str, origins):
                 }
             )
 
-    async def inspect(request):
+    async def inspect(request, invitation):
         return web.json_response(
             {
-                "instance": session.target.title,
-                "details": session.target.details,
-                "claimed": key is not None,
+                "instance": invitation.target.title,
+                "details": invitation.target.details,
+                "claimed": invitation.session is not None,
             }
         )
 
-    async def start(request):
-        nonlocal key
-        # The browser supplies a fresh random session key. Retrying after losing the
-        # HTTP response is safe, but the invite alone cannot reconnect a second client.
+    async def start(request, invitation):
         candidate = await request.read()
         if not re.fullmatch(rb"[0-9a-f]{64}", candidate):
             raise web.HTTPBadRequest()
-        if key is None:
-            key = candidate.decode()
-            session.start()
-        elif not secrets.compare_digest(key.encode(), candidate):
+        if not registry.claim(invitation, candidate.decode()):
             raise web.HTTPConflict()
         return web.Response(status=204)
 
-    async def events(request):
+    async def events(request, session):
         cursor = request.query.get("after", "0")
         if not re.fullmatch(r"[0-9]{1,16}", cursor) or int(cursor) > session.history.seq:
             raise web.HTTPBadRequest()
@@ -90,7 +89,7 @@ def application(session: Session, invite: str, origins):
             pass  # Losing a reader must not cancel a turn.
         return response
 
-    async def prompt(request):
+    async def prompt(request, session):
         try:
             text = (await request.read()).decode().strip()
         except UnicodeDecodeError as exc:
@@ -101,16 +100,16 @@ def application(session: Session, invite: str, origins):
             raise web.HTTPConflict()
         return web.Response(status=202)
 
-    async def cancel(request):
+    async def cancel(request, session):
         await session.cancel()
         return web.Response(status=204)
 
-    async def files(request):
+    async def files(request, session):
         action = {"/api/files": "list", "/api/inbox": "put", "/api/outbox": "get"}[request.path]
         name = request.query.get("name", "")
         if action != "list" and not valid(name):
             raise web.HTTPBadRequest()
-        async with transfer:
+        async with session.transfer_lock:
             if session.state not in ("ready", "busy") or session.box is None:
                 raise web.HTTPConflict()
             data = await request.read() if action == "put" else b""
@@ -134,21 +133,21 @@ def application(session: Session, invite: str, origins):
         return web.FileResponse(STATIC / "index.html")
 
     async def shutdown(app):
-        await session.close()
+        await registry.close()
 
-    app = web.Application(middlewares=[access], client_max_size=MAX_BYTES)
+    app = web.Application(middlewares=[cors], client_max_size=MAX_BYTES)
     app.on_response_prepare.append(headers)
     app.on_shutdown.append(shutdown)
     app.add_routes(
         [
-            web.get("/api/invite", inspect),
-            web.post("/api/start", start),
-            web.get("/api/events", events),
-            web.post("/api/prompt", prompt),
-            web.post("/api/cancel", cancel),
-            web.get("/api/files", files),
-            web.post("/api/inbox", files),
-            web.get("/api/outbox", files),
+            web.get("/api/invite", authorized(registry.invitation, inspect)),
+            web.post("/api/start", authorized(registry.invitation, start)),
+            web.get("/api/events", authorized(registry.session, events)),
+            web.post("/api/prompt", authorized(registry.session, prompt)),
+            web.post("/api/cancel", authorized(registry.session, cancel)),
+            web.get("/api/files", authorized(registry.session, files)),
+            web.post("/api/inbox", authorized(registry.session, files)),
+            web.get("/api/outbox", authorized(registry.session, files)),
         ]
     )
     if (STATIC / "index.html").is_file():

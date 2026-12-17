@@ -6,7 +6,7 @@ The goal is to configure a runner once, then issue invitations, inspect workspac
 
 ### Ownership and access
 
-- **One daemon, many sessions.** A registry owns invitation claims, credential lookup and session lifetimes behind one recipient API. Each `Session` still owns one conversation, ACP connection, turn and replay history. Each managed workspace gets its own guest and inference gateway. This avoids supervising and forwarding streams to a separate launcher per session, but a daemon failure can interrupt all sessions.
+- **One daemon, many sessions.** Use the [recipient registry](design.md#invitations-and-sessions) rather than supervising and forwarding streams to a separate launcher per session. A daemon failure can interrupt all sessions.
 - **One manager, several clients.** The manager owns validation, configuration changes, diagnostics and operations on the registry. The administrative CLI, Textual UI and later web admin use the same typed operations over a versioned local API on a private Unix socket. Clients don't edit TOML, run Devbox or infer session state themselves. Standalone mode uses the same core in-process without requiring a service.
 - **Separate recipient and operator access.** Keep the [recipient protocol](design.md#a-visit), including bearer credentials and link formats. Never serve administration on that listener. The optional web admin is a separate authenticated application on a private network; restarting it must not interrupt conversations.
 
@@ -31,9 +31,7 @@ For example, after disabling guest sudo, an operator should be able to find affe
 
 ### Delivery and verification
 
-1. **Route multiple sessions.** Replace the single invitation, session key and transfer lock captured by `server.application` with registry lookup and per-session transfer coordination. Adapt the launcher and fixtures together. Claim atomically: a retry with the winning key remains idempotent, competing claims fail, and the same browser key cannot bind two invitations. Inspection must not provision anything.
-
-   Extend the HTTP tests with two concurrent demo sessions on one listener. Exercise overlapping redemptions, lost replies, independent prompts, cancellation, replay and file transfers. Fail startup or stop one session while the other stays usable. Verify shutdown cleans up only owned guests, including during creation. Verify the existing standalone CLI output and run the [browser smoke checks](../README.md#checks) with the updated fixtures.
+1. **Route multiple sessions (implemented).** The HTTP tests exercise concurrent claims and isolated conversations on one listener. The standalone CLI still issues one invitation. Use the [browser smoke checks](../README.md#checks) to verify the recipient flow.
 
 2. **Add the manager and configuration inspection.** Use one resolver for issuance and comparison. Keep human-editable TOML separate from operational records. Use non-secret IDs for inspection, revocation and termination, not recipient credentials. Test a reload between issuance and redemption, a shared bridge edit, an unrelated edit, a revert, a rejected reload and source deletion. Verify the original policy still governs provisioning and the snapshot remains readable after deletion. Check that only operators see private settings and differences and that neither inspection response contains credentials.
 

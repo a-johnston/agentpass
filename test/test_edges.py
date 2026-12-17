@@ -54,9 +54,11 @@ def test_listening_output(monkeypatch, tmp_path, capsys, bundled):
     monkeypatch.setattr(cli, "application", app)
     monkeypatch.setattr(cli.web, "run_app", lambda app, **kwargs: kwargs["print"]("listening"))
     cli.serve(devbox.Devbox("blue"), 8123, {"https://site.example"})
-    _, token, origins = app.call_args.args
+    registry, origins = app.call_args.args
     assert origins == {"http://localhost:8123", "http://127.0.0.1:8123", "https://site.example"}
     output = capsys.readouterr()
+    token = output.out.splitlines()[-1]
+    assert registry.invitation(token).target.instance == "blue"
     assert len(token) == 22 and token not in output.err and "127.0.0.1:8123" in output.err
     assert output.out.splitlines() == ([f"http://127.0.0.1:8123/#i.{token}", token] if bundled else [token])
 

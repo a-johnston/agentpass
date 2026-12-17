@@ -55,6 +55,7 @@ class Session:
         self.target = target
         self.box = None
         self.history = History()
+        self.transfer_lock = asyncio.Lock()
         self.agent = self.turn = None
         self.conn = self.session_id = None
         self.state = "waiting"

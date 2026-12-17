@@ -8,6 +8,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from agentpass import cli, devbox, presets
+from agentpass.registry import Registry
 from agentpass.server import application
 from agentpass.session import Session
 from dev.demo import Demo
@@ -15,7 +16,6 @@ from dev.pi_fixture import PRESETS
 
 CONFIG = '[lab]\nharness = "pi"\nnetwork = "none"\ninference = "scripted"\n'
 CREATED = {"id": "devbox-blue", "network": "none", "harness": "pi", "workdir": "/workspace"}
-INVITE = {"Authorization": "Bearer invitation"}
 KEY = "a" * 64
 AUTH = {"Authorization": "Bearer " + KEY}
 
@@ -108,16 +108,25 @@ async def test_shutdown_during_creation_collects_late_id_and_skips_inference(mon
     monkeypatch.setattr(devbox, "capture", run)
     gateway = Mock(side_effect=AssertionError)
     monkeypatch.setattr(presets, "gateway", gateway)
-    session = Session(presets.Preset("Lab", retain_files=True, allow_root=True))
-    session.start()
+    registry = Registry()
+    token = registry.issue(presets.Preset("Lab", retain_files=True, allow_root=True))
+    other = registry.issue(Demo())
+    assert registry.claim(registry.invitation(token), KEY)
+    assert registry.claim(registry.invitation(other), "b" * 64)
+    session = registry.session(KEY)
+    existing = registry.session("b" * 64)
     async with asyncio.timeout(3):
         await started.wait()
-        shutdown = asyncio.create_task(session.close())
-        while not session.agent.cancelling():
-            await asyncio.sleep(0)
-        finish.set()
+        shutdown = asyncio.create_task(registry.close())
+        try:
+            # Cleanup of an operator-owned session must not wait for a slow guest build.
+            while existing.state != "closed" or not session.agent.cancelling():
+                await asyncio.sleep(0)
+            assert not shutdown.done()
+        finally:
+            finish.set()
         await shutdown
-        await session.close()
+        await registry.close()
     new, remove = commands
     assert "--retain-files" in new and "--allow-root" in new
     assert remove == ("devbox", "rm", "devbox-blue")
@@ -131,18 +140,20 @@ async def test_shutdown_during_creation_collects_late_id_and_skips_inference(mon
 async def test_startup_failure_is_terminal_and_does_not_guess_ownership(monkeypatch, result):
     run = AsyncMock(side_effect=[result])
     monkeypatch.setattr(devbox, "capture", run)
-    session = Session(presets.load("playground", PRESETS))
-    async with TestClient(TestServer(application(session, "invitation", "https://app.example"))) as http:
+    registry = Registry()
+    token = registry.issue(presets.load("playground", PRESETS))
+    invite = {"Authorization": f"Bearer {token}"}
+    async with TestClient(TestServer(application(registry, "https://app.example"))) as http:
         for _ in range(2):
-            assert (await http.post("/api/start", headers=INVITE, data=KEY)).status == 204
-            await session.agent
+            assert (await http.post("/api/start", headers=invite, data=KEY)).status == 204
+            await registry.session(KEY).agent
         response = await http.get("/api/events", headers=AUTH)
         body = await response.read()
         events = [json.loads(line) for line in body.splitlines()]
         assert [e["state"] for e in events] == ["provisioning", "closed"]
         assert events[-1]["reason"] == "startup_failed" and b"private details" not in body
         assert (await http.get("/api/files", headers=AUTH)).status == 409
-        assert (await http.post("/api/start", headers=INVITE, data="b" * 64)).status == 409
+        assert (await http.post("/api/start", headers=invite, data="b" * 64)).status == 409
     run.assert_awaited_once()
 
 
@@ -204,22 +215,24 @@ async def test_inspection_retries_and_orderly_shutdown(monkeypatch):
     monkeypatch.setattr(devbox, "capture", run)
     monkeypatch.setattr(devbox.Devbox, "command", Demo.command)
     monkeypatch.setattr(presets, "gateway", gateway)
-    session = Session(presets.load("reports", PRESETS))
-    app = application(session, "invitation", "https://app.example")
+    registry = Registry()
+    token = registry.issue(presets.load("reports", PRESETS))
+    invite = {"Authorization": f"Bearer {token}"}
+    app = application(registry, "https://app.example")
     async with asyncio.timeout(6), TestClient(TestServer(app, handler_cancellation=True)) as http:
         for _ in range(2):
-            info = await (await http.get("/api/invite", headers=INVITE)).json()
+            info = await (await http.get("/api/invite", headers=invite)).json()
             assert info["instance"] == "Pi reports" and not info["claimed"]
             assert "Retained" in info["details"]["Inbox and Outbox"]
-        assert not steps and session.box is None
-        assert (await http.post("/api/start", headers=INVITE, data="bad")).status == 400
-        assert session.agent is None
+        assert not steps and registry.invitation(token).session is None
+        assert (await http.post("/api/start", headers=invite, data="bad")).status == 400
+        assert registry.invitation(token).session is None
         try:
             replies = await asyncio.gather(
-                *[http.post("/api/start", headers=INVITE, data=KEY) for _ in range(3)]
+                *[http.post("/api/start", headers=invite, data=KEY) for _ in range(3)]
             )
             assert [r.status for r in replies] == [204] * 3
-            assert (await http.post("/api/start", headers=INVITE, data="b" * 64)).status == 409
+            assert (await http.post("/api/start", headers=invite, data="b" * 64)).status == 409
             assert (await http.get("/api/files", headers=AUTH)).status == 409
             assert (await http.post("/api/prompt", headers=AUTH, data="early")).status == 409
             assert steps == ["new"]
@@ -228,7 +241,8 @@ async def test_inspection_retries_and_orderly_shutdown(monkeypatch):
         async with http.get("/api/events", headers=AUTH) as response:
             for state in ("provisioning", "starting", "ready"):
                 assert json.loads(await response.content.readline())["state"] == state
+        session = registry.session(KEY)
         assert session.box.instance == CREATED["id"]
-        assert (await (await http.get("/api/invite", headers=INVITE)).json())["instance"] == "Pi reports"
+        assert (await (await http.get("/api/invite", headers=invite)).json())["instance"] == "Pi reports"
     assert session.state == "closed" and session.box is None
     assert steps == ["new", "grant", "exec", "revoke", "rm"]

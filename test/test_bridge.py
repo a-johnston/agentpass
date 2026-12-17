@@ -9,8 +9,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from agentpass.completions import DEFAULT_MAX_TOKENS
 from agentpass.gateway import gateway
 from agentpass.presets import load
+from agentpass.registry import Registry
 from agentpass.server import application
-from agentpass.session import Session
 
 KEY = "upstream-only-key"
 CONFIG = """[work]
@@ -43,11 +43,12 @@ async def test_private_settings_not_in_invite_or_seed(config, limit):
         with config.open("a") as source:
             source.write(f"max_tokens = {limit}\n")
     target = load("work", config)
-    session = Session(target)
-    async with TestClient(TestServer(application(session, "i", "https://app.example"))) as client:
-        reply = await client.get("/api/invite", headers={"Authorization": "Bearer i"})
+    registry = Registry()
+    token = registry.issue(target)
+    async with TestClient(TestServer(application(registry, "https://app.example"))) as client:
+        reply = await client.get("/api/invite", headers={"Authorization": f"Bearer {token}"})
         info = await reply.json()
-        assert info["details"]["Model"] == "My local model" and session.agent is None
+        assert info["details"]["Model"] == "My local model" and registry.invitation(token).session is None
     with target.model.seed() as seed:
         models = json.loads((seed / "models.json").read_bytes())
         settings = json.loads((seed / "settings.json").read_bytes())

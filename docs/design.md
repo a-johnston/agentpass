@@ -2,7 +2,7 @@
 
 Agentpass is a conversation with a running agent, shared by link. A recipient needs a browser, not an account, an inference credential or a development environment. Guestpass remains the simpler choice for sharing **only inference**. Here a prompt can run programs on the operator's infrastructure.
 
-This describes the foreground launcher. The [self-hosted service plan](plan.md#self-hosted-service) covers multi-session operation and administration.
+This describes the foreground launcher and recipient API. See the [self-hosted service plan](plan.md#self-hosted-service) for persistent operation and administration.
 
 ## Boundaries
 
@@ -14,7 +14,7 @@ static page ── HTTPS, bearer auth ── foreground Agentpass ── ACP std
 ```
 
 * The static site can live on GitHub Pages. It renders a transcript, not a model client, IDE or container console. The operator can serve the same build locally. No browser API key for the model, tool loop, provider fallback or client-side compaction.
-* One foreground Python process holds one invitation, one session and its ordered events. No daemon or remote key administration. The operator owns DNS, TLS and any tunnel. The program binds loopback and prints a local invitation (when the frontend is bundled) and its standalone invitation key on stdout. It has no stdin prompt or dependency on a public address. Port selection and diagnostics go to stderr. It never invokes or detects a tunnel provider.
+* The foreground CLI issues one invitation in an in-memory registry. No daemon or remote key administration. The operator owns DNS, TLS and any tunnel. The program binds loopback and prints a local invitation (when the frontend is bundled) and its standalone invitation key on stdout. It has no stdin prompt or dependency on a public address. Port selection and diagnostics go to stderr. It never invokes or detects a tunnel provider.
 * The process is the ACP client. Web operations are deliberately narrower than JSON-RPC; the host selects the instance, working directory and capabilities. Forward ACP session updates, not a second invented tool protocol. Do not offer the host filesystem, terminal or arbitrary MCP servers. Deny unsupported permission requests.
 * The operator selects a dedicated existing Devbox or a local named preset. The launcher resolves the preset, including defaults and any bridge credential, before issuing the invitation. The session uses that same target; redemption doesn't reread the file. Only a display title and public environment details go into the invitation. This is not a sandbox for strangers. An agent can read anything in the guest, use its credentials, and send data over its network. Never share an ordinary development instance, shared login or sensitive network. Use isolated test environments without private data.
 
@@ -24,10 +24,18 @@ With no fragment the static page is a link builder, not a session manager. Give 
 
 The operator can repeat `--cors-origin` for allowed static origins or explicitly allow `'*'`. By default only loopback page origins on the listening port are allowed. No hosted domain is built in. Never rely on CORS for authentication; every client still needs a bearer token.
 
+## Invitations and sessions
+
+One recipient listener can serve multiple invitations. Its registry indexes invitation and session credentials separately by digest. Only inspection and start accept an invitation; every conversation and file request resolves its session from the browser key, never a guest ID or a shared current session.
+
+A claim binds one invitation to one browser key before starting any asynchronous work. Both checks and the binding run without yielding on the listener's event loop. Only a retry of the same pair succeeds. A conflicting key doesn't spend a fresh invitation. A failed or closed session stays bound for terminal event replay; it cannot start again.
+
+Each session owns its ACP process, active turn, ordered history and file-transfer lock. A blocked upload or cancellation in one conversation doesn't block another. Each managed session provisions a distinct guest; attaching to an existing Devbox doesn't isolate its files from other users of that instance. Listener shutdown invalidates both credential indexes and rejects late claims before closing all sessions concurrently.
+
 ## A visit
 
 1. Decode the `#i.` fragment locally. Use a 128-bit random invitation token in base64url and omit the backend for same-origin pages. When the page is hosted separately, append the encoded API authority (keep the scheme for HTTP loopback). Encoding is cosmetic, not encryption. Keep credentials out of query strings, HTTP access logs and referrers.
-2. Inspect without starting anything. A user gesture redeems the invitation once. Bind it atomically to an independent 256-bit browser session secret; a retry by that same client must not start a second agent. Replace the fragment with a `#s.` session link. No cookies or web storage: the URL alone allows reconnects, including from another browser. Treat history and bookmarks accordingly. A spent invitation isn't a reusable session URL.
+2. Inspect without starting anything. On a user gesture, redeem the invitation with an independent 256-bit browser session secret. After confirmation, replace the fragment with a `#s.` session link. No cookies or web storage: the URL alone allows reconnects, including from another browser. Treat history and bookmarks accordingly. A spent invitation isn't a reusable session URL.
 3. On redemption, a managed preset enters `provisioning` and creates a private scratch guest and gateway. Existing instances skip this step. In `starting`, attach ACP, initialize and create the session. Then handle prompts and cancellation, rendering thoughts, text and tool progress in order. One prompt at a time. A disconnect is not cancellation. The launcher keeps a bounded replay log; clients consume new events by sequence and detect truncated history. Replaying output never replays actions.
 4. Expose **Inbox** (drop or choose files) and **Outbox** (refresh and download) in a collapsible pane. Transfer bounded regular files only, no globs, directory traversal, symlinks or inline execution. Uploading does not send a prompt. The agent can link to a PR like any other URL. Interactive widgets belong to the conversation, not the outbox; defer them.
 5. Ctrl+C closes the ACP connection and invalidates both credentials. Never remove an operator-supplied instance. Managed containers are removed after ACP and gateway shutdown, including on setup failure. Protect `new --json` from Ctrl+C until its full ID is known. Never infer ownership by comparing lists of containers. Cleanup of retained work is explicit. No idle or duration timer. A browser reconnect is not ACP session restoration after a process restart.

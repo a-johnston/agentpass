@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 import re
-import secrets
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -14,8 +13,8 @@ from playwright.async_api import async_playwright, expect
 from agentpass.devbox import capture
 from agentpass.links import invitation
 from agentpass.presets import load
+from agentpass.registry import Registry
 from agentpass.server import STATIC, application
-from agentpass.session import Session
 from dev.bridge_fixture import bridge_preset
 from dev.demo import Demo
 from dev.pi_fixture import PRESETS
@@ -96,8 +95,9 @@ async def build_link(browser, origin, backend, token, target):
 async def main(target, monitor=None):
     site = web.Application()
     site.router.add_static("/app/", STATIC)
-    token = secrets.token_urlsafe(16)
-    session = Session(target)
+    registry = Registry()
+    token = registry.issue(target)
+    invite = registry.invitation(token)
     real_pi = not isinstance(target, Demo)
     if real_pi:
         alias = "session-model" if monitor else "mock-1"
@@ -105,7 +105,7 @@ async def main(target, monitor=None):
         initial = await instances()
     async with TestServer(site) as pages, async_playwright() as engine:
         origin = str(pages.make_url("/").origin())
-        api = application(session, token, origin)
+        api = application(registry, origin)
         confirm = asyncio.Event()
 
         @web.middleware
@@ -127,12 +127,12 @@ async def main(target, monitor=None):
             page.on("pageerror", lambda error: errors.append(error))
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
             builder, url = await build_link(browser, origin, str(host.make_url("/").origin()), token, target)
-            assert session.agent is None and session.box is None
+            assert invite.session is None
             print("Opening invitation", flush=True)
             await page.goto(url, wait_until="domcontentloaded")
             await expect(page.locator("#start")).to_be_visible()
             await expect(page.locator("#status")).to_be_hidden()
-            assert session.agent is None
+            assert invite.session is None
             await expect(page.locator("#details")).to_contain_text(target.details["Model"])
             if real_pi:
                 await expect(page.locator("#details")).to_contain_text("Ubuntu")
@@ -142,16 +142,17 @@ async def main(target, monitor=None):
                 if target.web:
                     await expect(page.locator("#details")).to_contain_text("github.com")
                 await expect(page.locator("#title")).to_have_text("Join Pi reports")
-                assert session.box is None and await instances() == initial
+                assert await instances() == initial
                 print("Verified no guest before Start.")
             await page.click("#start")
             if real_pi:
                 await expect(page.locator("#status")).to_have_text("Preparing workspace…")
+                await page.wait_for_url(re.compile(r"#s\."))  # The status can precede redemption.
                 await page.reload(wait_until="domcontentloaded")
             await expect(page.locator("#send")).to_be_enabled(timeout=60000 if real_pi else 5000)
             await expect(page.locator("#status")).to_have_text("Connected")
             if real_pi:
-                instance = session.box.instance
+                instance = invite.session.box.instance
                 assert instance not in initial and await instances() == initial | {instance}
                 await check_adapter(instance, alias)
                 assert monitor.requests == 0
@@ -262,7 +263,7 @@ async def main(target, monitor=None):
             await browser.close()
             print("Cross-origin start, Markdown, files, reload and cancellation passed.")
     if real_pi:
-        assert session.box is None and await instances() == initial
+        assert invite.session.box is None and await instances() == initial
         print("Verified shutdown removed only the managed guest.")
         await verify_retention(instance, content)
 

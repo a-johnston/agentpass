@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import secrets
 import sys
 
 from aiohttp import web
@@ -8,15 +7,16 @@ from aiohttp import web
 from .devbox import Devbox, describe
 from .links import invitation, web_url
 from .presets import load
+from .registry import Registry
 from .server import STATIC, application
-from .session import Session
 
 
 def serve(target, port, cors_origins=()):
-    token = secrets.token_urlsafe(16)  # 128 random bits, 22 URL-safe characters
+    registry = Registry()
+    token = registry.issue(target)
     local = web_url(f"http://127.0.0.1:{port}", origin_only=True)
     origins = {local, web_url(f"http://localhost:{port}", origin_only=True), *cors_origins}
-    app = application(Session(target), token, origins)
+    app = application(registry, origins)
 
     def listening(_):
         print(f"Listening on {local}. Keep the invitation private. Ctrl+C to stop.", file=sys.stderr)
