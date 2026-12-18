@@ -5,10 +5,12 @@ description = "Share a conversation with a Devbox agent by link"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.16"
-dependencies = ["agent-client-protocol>=1.1,<2", "aiohttp>=3.12,<4"]
+dependencies = ["agent-client-protocol>=1.1,<2", "aiohttp>=3.12,<4", "pydantic>=2.11,<3"]
 
 [project.scripts]
 agentpass = "agentpass.cli:main"
+agentpassd = "agentpass.service:main"
+agentpassctl = "agentpass.admin:main"
 
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]

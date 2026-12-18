@@ -1,6 +1,6 @@
 # Agentpass
 
-Share one conversation with a Devbox agent. Attach to a dedicated existing instance or create a fresh isolated Pi workspace when the recipient clicks **Start session**. A static page connects to a foreground ACP client. There is no account, daemon, tunnel integration or inference credential in the browser.
+Share one conversation with a Devbox agent. Attach to a dedicated existing instance or create a fresh isolated Pi workspace when the recipient clicks **Start session**. Run the foreground launcher for one invitation or the [local service](docs/service.md) for multiple sessions. Recipients need only a browser, not an account or inference credential.
 
 **Development preview, not a sandbox.** Use only a dedicated, guest-safe instance and trusted testers. Giving someone this link can give them code execution with the files, credentials and network access of that instance. `--no-project` alone does not disable Devbox's shared login. Do not point this at your personal development environment.
 
@@ -21,7 +21,7 @@ Open the link printed on stdout. Click **Start session**. Try `hello`, `slow` (s
 
 ## Share through a static site
 
-The launcher allocates the invitation. The static page turns it into a link after you know the server's public address. You can start the backend before setting up a reverse proxy.
+The launcher or service allocates the invitation. The static page turns it into a link after you know the server's public address. You can start the backend before setting up a reverse proxy.
 
 1. Start Agentpass, allowing the **origin of your static page**. For `https://you.github.io/agentpass/`, use `https://you.github.io` (no path):
 

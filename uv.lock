@@ -22,6 +22,7 @@ source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },
     { name = "aiohttp" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -35,6 +36,7 @@ dev = [
 requires-dist = [
     { name = "agent-client-protocol", specifier = ">=1.1,<2" },
     { name = "aiohttp", specifier = ">=3.12,<4" },
+    { name = "pydantic", specifier = ">=2.11,<3" },
 ]
 
 [package.metadata.requires-dev]

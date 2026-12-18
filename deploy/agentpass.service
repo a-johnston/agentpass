@@ -1,0 +1,17 @@
+[Unit]
+Description=Agentpass workspace service
+
+[Service]
+Type=exec
+ExecStart=%h/agentpass/.venv/bin/agentpassd
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5s
+# Let the daemon collect late Devbox IDs and remove its guests before killing helpers.
+KillMode=mixed
+TimeoutStopSec=10min
+
+[Install]
+WantedBy=default.target

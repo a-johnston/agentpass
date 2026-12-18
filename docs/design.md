@@ -2,19 +2,19 @@
 
 Agentpass is a conversation with a running agent, shared by link. A recipient needs a browser, not an account, an inference credential or a development environment. Guestpass remains the simpler choice for sharing **only inference**. Here a prompt can run programs on the operator's infrastructure.
 
-This describes the foreground launcher, recipient API and in-process operator interface. See the [self-hosted service plan](plan.md#self-hosted-service) for persistent operation and administration.
+This describes the foreground launcher, [multi-session service](service.md) and their shared recipient API. See the [delivery plan](plan.md#self-hosted-service) for the next steps.
 
 ## Boundaries
 
 ```text
-static page ── HTTPS, bearer auth ── foreground Agentpass ── ACP stdio ── Devbox harness
+static page ── HTTPS, bearer auth ── Agentpass recipient API ── ACP stdio ── Devbox harness
         │                                     │                             │
         └── inbox uploads / outbox downloads ─┴── Devbox file exchange       │
                                                                             └─ model provider
 ```
 
 * The static site can live on GitHub Pages. It renders a transcript, not a model client, IDE or container console. The operator can serve the same build locally. No browser API key for the model, tool loop, provider fallback or client-side compaction.
-* The foreground CLI issues one invitation in an in-memory registry. No daemon or remote key administration. The operator owns DNS, TLS and any tunnel. The program binds loopback and prints a local invitation (when the frontend is bundled) and its standalone invitation key on stdout. It has no stdin prompt or dependency on a public address. Port selection and diagnostics go to stderr. It never invokes or detects a tunnel provider.
+* The foreground CLI issues one invitation in an in-memory registry. It doesn't require a daemon. The operator owns DNS, TLS and any tunnel. The program binds loopback and prints a local invitation (when the frontend is bundled) and its standalone invitation key on stdout. It has no stdin prompt or dependency on a public address. Port selection and diagnostics go to stderr. It never invokes or detects a tunnel provider.
 * The process is the ACP client. Web operations are deliberately narrower than JSON-RPC; the host selects the instance, working directory and capabilities. Forward ACP session updates, not a second invented tool protocol. Do not offer the host filesystem, terminal or arbitrary MCP servers. Deny unsupported permission requests.
 * The operator selects a dedicated existing Devbox or a local named preset. The launcher resolves the preset, including defaults and any bridge credential, before issuing the invitation. The session uses that same target; redemption doesn't reread the file. Only a display title and public environment details go into the invitation. This is not a sandbox for strangers. An agent can read anything in the guest, use its credentials, and send data over its network. Never share an ordinary development instance, shared login or sensitive network. Use isolated test environments without private data.
 
@@ -36,7 +36,9 @@ Each session owns its ACP process, active turn, ordered history and file-transfe
 
 ## Operator management
 
-The [manager](../src/agentpass/manager.py) is a Python interface, not a daemon or a route on the recipient listener. A host creates one `Registry`, passes it to the recipient application and uses `Manager(registry, path)` for operator actions on the same event loop. The foreground CLI uses the same resolver and registry without loading unrelated presets.
+The [daemon](../src/agentpass/service.py) creates one `Registry`, passes it to the recipient application and uses the [manager](../src/agentpass/manager.py) for operator actions on the same event loop. The foreground CLI uses the same resolver and registry without loading unrelated presets.
+
+`agentpassctl` uses a [typed client](../src/agentpass/control.py) to send JSON POSTs to `/v1/` operations on a [separate Unix socket](../src/agentpass/operator.py), never the recipient port. The socket is mode 0600 under a private directory owned by the service user. That account is the administrative trust boundary. The service locks the directory, rejects a live listener and can replace a stale socket. It holds the lock until recipient shutdown and managed guest cleanup finish. [Restart recovery](service.md#shutdown-and-recovery) does not recreate records or assume that a Devbox name still identifies the same guest.
 
 The manager loads `presets.toml`, optional [shared bridges](../README.md#share-a-bridge-between-presets) and private keys as a unit. `validate()` previews the on-disk candidate without applying it. `reload()` reads and validates again, replacing the active catalog only on success. `presets()` reports the accepted settings. None of these operations contacts a guest, model or DNS server. Edit the files locally; there is no remote config writer.
 
@@ -82,7 +84,7 @@ Guest tools → 127.0.0.1:8100 → CONNECT adapter ═ independent exec stdio �
 
 The private seed contains one local model alias, not an upstream key. Before attaching ACP, the launcher starts a loopback HTTP adapter through a **separate**, long-lived `devbox exec`. The adapter only serves a local catalog and Chat Completions. It exchanges length-prefixed frames over stdin/stdout: one request body, a status and streaming response chunks, then an end marker. An empty request frame cancels a pending or streaming request. No guest-selected destination or HTTP headers cross the pipe. Never multiplex these bytes into ACP or offer arbitrary forwarding.
 
-The adapter and every byte from it are untrusted. The trusted gateway runs in the foreground launcher. Bind the grant to that one live stream and operator-selected preset; no reusable inference token goes into the guest, browser or saved home. Any process in the guest can use its allocation. Enforce these rules on the trusted side:
+The adapter and every byte from it are untrusted. The trusted gateway runs in the Agentpass process. Bind the grant to that one live stream and operator-selected preset; no reusable inference token goes into the guest, browser or saved home. Any process in the guest can use its allocation. Enforce these rules on the trusted side:
 
 - Accept only Chat Completions for the configured alias. Validate text messages, tool definitions/calls/results and supported generation options. Reject remote media, arbitrary backend options, unknown operations and model changes. Serve any required model metadata locally, not from the upstream catalog.
 - Construct a fresh `POST /v1/chat/completions` to the fixed upstream. Substitute the actual preset and inject the bridge credential here only. Do not forward client headers, URLs, credentials, redirects or upstream diagnostic bodies. The fixture uses a random key and authenticated host-loopback mock. Bridge mode reads a private, operator-owned key file once. It requires HTTPS or a loopback origin (e.g. the local end of an operator-managed SSH forward). The gateway sends only the pinned preset and remaps streamed model names back to the guest alias.

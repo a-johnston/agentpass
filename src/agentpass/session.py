@@ -82,9 +82,6 @@ class Session:
                     # Stop serving the box before its gateway and guest go away.
                     self.box = None
                     self._closed()
-                    if self.turn:
-                        self.turn.cancel()
-                        await asyncio.gather(self.turn, return_exceptions=True)
         except Exception:
             log.exception("Agent connection failed")
         finally:
@@ -110,7 +107,14 @@ class Session:
                 session = await conn.new_session(cwd=cwd, mcp_servers=[])
             self.conn, self.session_id = conn, session.session_id
             self.status("ready", agent=info.agent_info.name if info.agent_info else "Agent")
-            await proc.wait()
+            try:
+                await proc.wait()
+            finally:
+                # End the turn before closing ACP. Otherwise the disconnect looks like a
+                # failed prompt and can publish another ready event during shutdown.
+                if self.turn:
+                    self.turn.cancel()
+                    await asyncio.gather(self.turn, return_exceptions=True)
 
     async def request_permission(self, **kwargs):
         return RequestPermissionResponse(outcome=DeniedOutcome())

@@ -1,0 +1,62 @@
+# Run Agentpass as a service
+
+For one-off use, keep using the [foreground launcher](../README.md#offer-an-on-demand-workspace). For several invitations on one Linux account, run `agentpassd` and manage it as that user with `agentpassctl`. Don't run either as root. Use a dedicated runner and trusted recipients, not an ordinary development environment.
+
+## Try it
+
+Follow the [build instructions](../README.md#try-the-browser-without-devbox-or-a-gpu) and make sure `devbox` is on `PATH`. In a login session with a private `$XDG_RUNTIME_DIR`, run:
+
+```sh
+uv run --locked agentpassd --config dev/presets.toml
+```
+
+The demo presets use scripted inference with real Pi guests. In a second terminal, from the same checkout:
+
+```sh
+uv run --locked agentpassctl status
+uv run --locked agentpassctl presets
+uv run --locked agentpassctl issue playground
+```
+
+Keep the last command's output private. It returns a non-secret `id` and a one-time `token`. Open `http://127.0.0.1:8092/` and enter that origin and the token in the link builder. For remote use, follow [sharing through a static site](../README.md#share-through-a-static-site), passing `--cors-origin` to `agentpassd` rather than the standalone launcher. Never expose the management socket through a proxy.
+
+- The recipient listener binds `127.0.0.1` (`--port`, default 8092). The daemon doesn't print invitations. The CLI talks only to `$XDG_RUNTIME_DIR/agentpass/control.sock`. Any program running as the service account can administer it.
+- `--max-sessions` (default 4) includes guests starting or shutting down. `--max-provisioning` (default 1) limits simultaneous managed workspace creation. At capacity, recipients can retry the same invitation. Choose limits for your runner; these aren't CPU, memory or model quotas.
+- `issue-instance ID` shares an existing Devbox instead of creating a guest. It still uses a session slot and does **not** isolate its files or remove it on shutdown.
+
+## Manage sessions
+
+Use `agentpassctl` from the checkout's virtual environment (or prefix the commands with `uv run --locked`). Commands with results print JSON. Use the operator ID, not the invitation token, session key or Devbox name:
+
+```sh
+agentpassctl invitations
+agentpassctl sessions
+agentpassctl inspect ID
+agentpassctl revoke ID     # pending invitations only
+agentpassctl terminate ID  # claimed sessions only
+```
+
+Edit [presets and bridges](../README.md#share-a-bridge-between-presets) locally. Run `agentpassctl validate` to preview the files, then `agentpassctl reload` to validate again and apply them to **future invitations only**. A rejected reload keeps the previous catalog. Use `inspect` for [issued settings and differences](design.md#session-settings-and-configuration-drift). Changing or deleting a key file does not revoke existing access.
+
+## systemd user service
+
+The [example unit](../deploy/agentpass.service) expects the built checkout at `~/agentpass`, `devbox` in `~/.local/bin` or on the system path, and the default config at `~/.config/agentpass/presets.toml`. Adjust the paths in your copy if needed. Stop the foreground daemon first. As the service user:
+
+```sh
+cd ~/agentpass
+install -d -m 700 ~/.config/agentpass ~/.config/systemd/user
+# For a new installation only; don't overwrite existing settings.
+test -e ~/.config/agentpass/presets.toml || install -m 600 dev/presets.toml ~/.config/agentpass/presets.toml
+install -m 644 deploy/agentpass.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now agentpass.service
+.venv/bin/agentpassctl status
+```
+
+If the service is unavailable, check `journalctl --user -u agentpass.service`. For startup without login, an administrator must enable lingering for this dedicated account. The [Proxmox installer](proxmox.md) enables lingering but doesn't install or start this unit. To stop it and disable startup, run `systemctl --user disable --now agentpass.service`.
+
+## Shutdown and recovery
+
+Closing an admin client does not stop sessions. A normal service stop closes ACP and waits for managed guest removal. The unit allows ten minutes for this, including an in-progress guest build. Use **reload**, not restart, to change presets: all invitation and session credentials, records and in-memory transcripts expire on restart. Devbox saved state has its own lifetime.
+
+A crash or forced stop can leave a live guest. A stale socket triggers a warning on startup, but the runtime directory itself may not survive reboot. Check `devbox ls` and the service journal before new work. Only run `devbox rm ID` after independently confirming ownership. Names can be reused; the daemon never guesses which guests to delete after a restart.

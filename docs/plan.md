@@ -2,7 +2,7 @@
 
 ## Self-hosted service
 
-The goal is to configure a runner once, then issue invitations, inspect workspaces and stop individual sessions without logging into the VM. Keep the [foreground launcher](design.md#boundaries) for one-off sharing and development. The following is planned, not installed by the [Proxmox script](proxmox.md) today.
+The goal is to configure a runner once, then issue invitations, inspect workspaces and stop individual sessions without logging into the VM. Keep the [foreground launcher](design.md#boundaries) for one-off sharing and development. The [Proxmox script](proxmox.md) doesn't yet configure or start the service.
 
 ### Ownership and access
 
@@ -16,7 +16,7 @@ The goal is to configure a runner once, then issue invitations, inspect workspac
 
 2. **Add the manager and configuration inspection (implemented).** The [in-process manager](design.md#operator-management) validates and reloads local configuration, reports [snapshot drift](design.md#session-settings-and-configuration-drift) and supports targeted revocation and termination. Operational records are held in memory.
 
-3. **Run as a service.** Add the local management API, CLI and unprivileged systemd user service. Bound active sessions and simultaneous provisioning separately from inference capacity. Test admission, revocation, graceful shutdown and crash recovery. A configuration reload preserves active sessions; a daemon restart does not promise ACP restoration. Reconcile only guests provably owned by the service, never by subtracting container listings.
+3. **Run as a service (implemented).** See [service operation](service.md) for the local API, CLI, systemd user unit, admission limits and recovery. Restart invalidates credentials and does not restore conversations. Guest cleanup after a crash remains manual.
 
    Before persisting invitations across restarts, settle credential rotation and revocation, record retention and how to verify ownership after a crash. Retaining an inspectable snapshot does not require archiving old bearer keys or transcripts.
 
