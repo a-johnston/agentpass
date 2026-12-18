@@ -53,6 +53,7 @@ def _application(manager: Manager) -> web.Application:
     bind(control.PRESETS, manager.presets)
     bind(control.VALIDATE, manager.validate)
     bind(control.RELOAD, manager.reload)
+    bind(control.CHECK, manager.check_bridge)
     bind(control.ISSUE, manager.issue)
     bind(control.ISSUE_INSTANCE, manager.issue_instance)
     bind(control.INVITATIONS, manager.list_invitations)

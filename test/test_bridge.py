@@ -108,6 +108,36 @@ def test_key_permissions_and_invalid_contents_are_not_logged(config):
         load("work", config)
 
 
+@pytest.mark.parametrize(
+    "status,body,expected",
+    [
+        (401, b"private reason", "denied"),
+        (403, b"private reason", "denied"),
+        (302, b"", "unavailable"),
+        (503, b"", "unavailable"),
+        (200, b'{"data":[{"id":"private-preset-other"}]}', "missing"),
+        (200, b'{"data":[{}]}', "invalid"),
+        (200, b"not JSON", "invalid"),
+        (200, b'{"data":[]}' + b" " * (1024 * 1024), "invalid"),
+    ],
+)
+async def test_bridge_diagnostic_does_not_follow_redirects_or_expose_errors(config, status, body, expected):
+    paths = []
+
+    async def respond(request):
+        paths.append(request.path)
+        return web.Response(status=status, body=body, headers={"Location": "/elsewhere"})
+
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", respond)
+    async with TestServer(app) as server:
+        origin = str(server.make_url("/").origin())
+        config.write_text(CONFIG.replace("https://pc.example", origin))
+        report = await load("work", config).model.check()
+        assert report.status == expected and paths == ["/v1/models"]
+        assert "private reason" not in repr(report) and KEY not in repr(report)
+
+
 async def test_configured_bridge_only_connects_for_valid_inference(config):
     seen = []
 

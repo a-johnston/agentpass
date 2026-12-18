@@ -163,6 +163,7 @@ class Console(App):
             yield Button("Inspect", id="inspect")
             yield Button("Issue invitation", id="issue", variant="primary")
             yield Button("Revoke", id="retire", variant="error")
+            yield Button("Check bridge", id="check")
             yield Button("Reload config", id="reload")
         yield Footer()
 
@@ -250,6 +251,7 @@ class Console(App):
         self.query_one("#issue", Button).disabled = presets and not items
         self.query_one("#issue", Button).label = "Issue key" if presets else "Choose preset"
         retire = self.query_one("#retire", Button)
+        self.query_one("#check", Button).display = presets
         retire.display = not presets
         retire.label = "Revoke" if view == "invitations" else "Terminate"
         self.update_actions()
@@ -262,6 +264,7 @@ class Console(App):
     @on(DataTable.RowHighlighted)
     def update_actions(self):
         item = self.selection()
+        self.query_one("#check", Button).disabled = not isinstance(item, PresetSettings) or not item.origin
         self.query_one("#retire", Button).disabled = not isinstance(item, Inspection) or item.state in (
             "terminating",
             "terminated",
@@ -306,6 +309,30 @@ class Console(App):
         self.push_screen(
             Dialog(action + " access?", message, action), lambda ok: self.apply(ok, operation, item.id)
         )
+
+    @on(Button.Pressed, "#check")
+    def check(self):
+        item = self.selection()
+        if isinstance(item, PresetSettings) and item.origin:
+            self.check_bridge(item.source)
+
+    @work(exclusive=True, group="diagnostics")
+    async def check_bridge(self, name):
+        self.notify("Checking bridge catalog…")
+        try:
+            result = await self.client.check_bridge(name)
+        except ControlError as exc:
+            self.notify(str(exc), severity="error")
+            return
+        message = {
+            "listed": "Model listed. This checks the catalog, not inference capacity.",
+            "missing": "Model not listed. Check the exact preset ID and key permissions.",
+            "denied": "Access denied. Check the bridge credential.",
+            "unreachable": "Cannot reach the bridge. Check the origin, TLS and any tunnel.",
+            "unavailable": "The bridge did not serve the model catalog.",
+            "invalid": "The catalog was malformed or too large.",
+        }[result.status]
+        self.push_screen(Dialog("Bridge check", f"{result.origin}\nModel: {result.model}\n\n{message}"))
 
     @on(Button.Pressed, "#reload")
     def reload_catalog(self):

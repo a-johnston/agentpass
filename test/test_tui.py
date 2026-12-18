@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from textual.widgets import DataTable, Static
 
@@ -80,6 +81,47 @@ async def test_issue_inspect_reload_and_revoke(service):
         await pilot.pause()
         assert (await client.inspect(pending.id)).state == "revoked"
         assert not table.row_count
+
+
+async def test_check_only_contacts_accepted_bridge_on_request(service):
+    config, _ = service
+    client = Client()
+    secret = "private-diagnostic-test-key"
+    key = config.with_name("bridge.key")
+    key.touch(mode=0o600)
+    key.write_text(secret)
+    seen = []
+
+    async def models(request):
+        seen.append((request.path, request.headers.get("Authorization")))
+        return web.json_response({"data": [{"id": "chosen"}, {"id": "not-for-display"}]})
+
+    upstream = web.Application()
+    upstream.router.add_get("/v1/models", models)
+    async with TestServer(upstream) as bridge:
+        origin = bridge.make_url("/").origin()
+        config.write_text(
+            CONFIG.replace('"scripted"', '"bridge"')
+            + f'''[lab.bridge]
+origin = "{origin}"
+preset = "chosen"
+key_file = "bridge.key"
+'''
+        )
+        await client.reload()
+        key.unlink()
+        app = Console()
+        async with app.run_test() as pilot:
+            await pilot.press("3")
+            await pilot.pause()
+            assert not seen
+            await pilot.click("#check")
+            await pilot.pause()
+            details = str(app.screen.query_one("#detail", Static).content)
+            assert "Model listed" in details and "chosen" in details
+            assert secret not in details and "not-for-display" not in details
+            assert seen == [("/v1/models", f"Bearer {secret}")]
+    assert (await client.check_bridge("lab")).status == "unreachable"
 
 
 async def test_quit_leaves_session_running_and_reopen_terminates(service):

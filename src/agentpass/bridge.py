@@ -1,5 +1,6 @@
 """Operator-only bridge settings and the separate, credential-free Pi configuration."""
 
+import asyncio
 import json
 import os
 import stat
@@ -7,6 +8,9 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
+
+import aiohttp
 
 from .completions import DEFAULT_MAX_TOKENS
 from .gateway import Grant
@@ -53,6 +57,13 @@ class Endpoint:
 
 
 @dataclass(frozen=True)
+class BridgeCheck:
+    origin: str
+    model: str
+    status: Literal["listed", "missing", "denied", "unreachable", "unavailable", "invalid"]
+
+
+@dataclass(frozen=True)
 class Bridge:
     grant: Grant = field(repr=False)
     label: str
@@ -74,6 +85,38 @@ class Bridge:
             raise ValueError("Expected bridge max_tokens between 1 and 32768 and below context_window")
         grant = Grant(endpoint.origin, ALIAS, preset, endpoint.key, max_tokens=limit)
         return cls(grant, label, window, endpoint.key_file, name)
+
+    async def check(self) -> BridgeCheck:
+        """Explicit operator diagnostic only. Never start a model or relay upstream text."""
+        origin, model = self.grant.origin, self.grant.preset
+        headers = {"Authorization": f"Bearer {self.grant.key}", "Accept-Encoding": "identity"}
+        try:
+            async with (
+                asyncio.timeout(8),
+                aiohttp.ClientSession(auto_decompress=False) as http,
+                http.get(origin + "/v1/models", headers=headers, allow_redirects=False) as response,
+            ):
+                if response.status in (401, 403):
+                    return BridgeCheck(origin, model, "denied")
+                if response.status != 200:
+                    return BridgeCheck(origin, model, "unavailable")
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    body.extend(chunk)
+                    if len(body) > 1024 * 1024:
+                        return BridgeCheck(origin, model, "invalid")
+            entries = json.loads(body)["data"]
+            if not isinstance(entries, list) or not all(
+                isinstance(row, dict) and isinstance(row.get("id"), str) for row in entries
+            ):
+                return BridgeCheck(origin, model, "invalid")
+            return BridgeCheck(
+                origin, model, "listed" if any(row["id"] == model for row in entries) else "missing"
+            )
+        except (aiohttp.ClientError, OSError):
+            return BridgeCheck(origin, model, "unreachable")
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return BridgeCheck(origin, model, "invalid")
 
     def serve(self):
         # No discovery, catalog access or upstream connection until a completion.

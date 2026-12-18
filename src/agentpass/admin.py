@@ -17,6 +17,7 @@ def main(argv=None):
         ("presets", client.presets, "List accepted presets", None),
         ("validate", client.validate, "Preview the on-disk configuration without applying it", None),
         ("reload", client.reload, "Validate and apply settings for future invitations", None),
+        ("check-bridge", client.check_bridge, "Check a preset against its bridge catalog", "name"),
         ("issue", client.issue, "Issue a private invitation from a preset", "name"),
         ("issue-instance", client.issue_instance, "Share an existing Devbox", "instance"),
         ("invitations", client.list_invitations, "List pending invitations", None),

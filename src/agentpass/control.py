@@ -8,7 +8,7 @@ from pathlib import Path
 import aiohttp
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
-from .manager import Capacity, Inspection, Issued, PresetSettings
+from .manager import BridgeCheck, Capacity, Inspection, Issued, PresetSettings
 
 
 class ControlError(Exception):
@@ -44,6 +44,7 @@ STATUS = Operation("/v1/status", Parameters, TypeAdapter(Capacity))
 PRESETS = Operation("/v1/presets", Parameters, TypeAdapter(tuple[PresetSettings, ...]))
 VALIDATE = Operation("/v1/validate", Parameters, PRESETS.reply)
 RELOAD = Operation("/v1/reload", Parameters, TypeAdapter(type(None)))
+CHECK = Operation("/v1/check-bridge", FromPreset, TypeAdapter(BridgeCheck))
 ISSUE = Operation("/v1/issue", FromPreset, TypeAdapter(Issued))
 ISSUE_INSTANCE = Operation("/v1/issue-instance", FromInstance, ISSUE.reply)
 INVITATIONS = Operation("/v1/invitations", Parameters, TypeAdapter(tuple[Inspection, ...]))
@@ -100,6 +101,9 @@ class Client:
 
     async def reload(self) -> None:
         await self._call(RELOAD)
+
+    async def check_bridge(self, name: str) -> BridgeCheck:
+        return await self._call(CHECK, name=name)
 
     async def issue(self, name: str) -> Issued:
         return await self._call(ISSUE, name=name)

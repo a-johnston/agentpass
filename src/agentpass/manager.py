@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from pathlib import Path
 
+from .bridge import Bridge, BridgeCheck
 from .devbox import Devbox
 from .presets import Preset, config_path, load_all
 from .registry import Capacity, Invitation, Registry
@@ -65,11 +66,20 @@ class Manager:
     def presets(self) -> tuple[PresetSettings, ...]:
         return _settings(self._catalog)
 
-    def issue(self, name: str) -> Issued:
+    def _preset(self, name: str) -> Preset:
         target = self._catalog.get(name)
         if target is None:
             raise LookupError("Unknown preset")
-        return self._issue(target.for_invitation(), name)
+        return target
+
+    async def check_bridge(self, name: str) -> BridgeCheck:
+        model = self._preset(name).model
+        if not isinstance(model, Bridge):
+            raise ValueError("Preset doesn't use a bridge")
+        return await model.check()
+
+    def issue(self, name: str) -> Issued:
+        return self._issue(self._preset(name).for_invitation(), name)
 
     def issue_instance(self, instance: str, *, labels: dict[str, str] | None = None) -> Issued:
         if not isinstance(instance, str) or not instance or instance.startswith("-"):

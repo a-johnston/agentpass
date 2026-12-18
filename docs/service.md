@@ -44,6 +44,8 @@ agentpassctl revoke ID     # pending invitations only
 agentpassctl terminate ID  # claimed sessions only
 ```
 
+For a bridge-backed preset, select **Check bridge** in Presets or run `agentpassctl check-bridge NAME`. Only this explicit check asks the accepted bridge for its model catalog. `listed` means the selected model ID appeared in the response, not that the GPU is available or inference will succeed. No prompt is sent.
+
 Edit [presets and bridges](../README.md#share-a-bridge-between-presets) locally. Run `agentpassctl validate` to preview the files, then `agentpassctl reload` to validate again and apply them to **future invitations only**. A rejected reload keeps the previous catalog. Use `inspect` for [issued settings and differences](design.md#session-settings-and-configuration-drift). Changing or deleting a key file does not revoke existing access.
 
 ## systemd user service
