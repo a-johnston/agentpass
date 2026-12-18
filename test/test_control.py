@@ -206,6 +206,7 @@ async def test_daemon_and_cli_lifecycle(runtime, config):
     port = unused_port()
     async with daemon(config, port) as proc:
         assert (await cli("status"))["max_sessions"] == 2
+        assert (await cli("configuration"))["presets"][0]["source"] == "lab"
         issued = await cli("issue", "lab")
         token = issued["token"]
         assert token not in repr(await cli("inspect", issued["id"]))

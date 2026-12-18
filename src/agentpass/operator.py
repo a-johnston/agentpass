@@ -14,6 +14,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from . import control
+from .configuration import EditError
 from .manager import Manager
 
 
@@ -29,14 +30,16 @@ def _application(manager: Manager) -> web.Application:
             except ValidationError:
                 return web.json_response({"error": "Invalid parameters"}, status=400)
             try:
-                result = handler(**params.model_dump())
+                result = handler(**dict(params))
                 if inspect.isawaitable(result):
                     result = await result
+            except EditError as exc:
+                return web.json_response({"error": str(exc)}, status=409)
             except LookupError:
                 return web.json_response({"error": "Unknown preset or record ID"}, status=404)
             except (ValueError, OSError, RuntimeError):
                 # Never echo raw TOML, key contents or arguments in errors.
-                if operation in (control.VALIDATE, control.RELOAD):
+                if operation in (control.VALIDATE, control.RELOAD, control.SAVE_PRESET, control.SAVE_BRIDGE):
                     message = "Check the preset and bridge configuration and key file permissions"
                 else:
                     message = "Operation not allowed for this input or record state"
@@ -53,6 +56,9 @@ def _application(manager: Manager) -> web.Application:
     bind(control.PRESETS, manager.presets)
     bind(control.VALIDATE, manager.validate)
     bind(control.RELOAD, manager.reload)
+    bind(control.CONFIGURATION, manager.configuration)
+    bind(control.SAVE_BRIDGE, manager.save)
+    bind(control.SAVE_PRESET, manager.save)
     bind(control.CHECK, manager.check_bridge)
     bind(control.ISSUE, manager.issue)
     bind(control.ISSUE_INSTANCE, manager.issue_instance)

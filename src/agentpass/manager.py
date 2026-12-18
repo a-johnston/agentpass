@@ -5,8 +5,9 @@ from enum import StrEnum
 from pathlib import Path
 
 from .bridge import Bridge, BridgeCheck
+from .configuration import BridgeEdit, Catalog, Configuration, PresetEdit
 from .devbox import Devbox
-from .presets import Preset, config_path, load_all
+from .presets import Preset, config_path
 from .registry import Capacity, Invitation, Registry
 from .settings import InstanceSettings, PresetSettings
 
@@ -43,31 +44,37 @@ class Inspection:
     changes: tuple[Change, ...] = ()
 
 
-def _settings(catalog: dict[str, Preset]) -> tuple[PresetSettings, ...]:
-    return tuple(PresetSettings.resolve(name, target) for name, target in catalog.items())
-
-
 class Manager:
     def __init__(self, registry: Registry, path: str | Path | None = None):
         self._registry = registry
         self._path = config_path(path)
-        self.reload()
+        # Only a missing default file is a blank installation. Don't hide a mistyped --config.
+        self._catalog = Catalog.load(self._path, allow_empty=path is None)
+
+    def _candidate(self) -> Catalog:
+        return Catalog.load(self._path, allow_empty=self._catalog.sources.presets is None)
 
     def validate(self) -> tuple[PresetSettings, ...]:
         """Preview the complete on-disk candidate without changing the active configuration."""
-        return _settings(load_all(self._path))
+        return self._candidate().settings()
 
     def reload(self) -> None:
-        self._catalog = load_all(self._path)
+        self._catalog = self._candidate()
+
+    def configuration(self) -> Configuration:
+        return self._catalog.configuration()
+
+    def save(self, edit: BridgeEdit | PresetEdit) -> None:
+        self._catalog = self._catalog.save(self._path, edit)
 
     def capacity(self) -> Capacity:
         return self._registry.capacity()
 
     def presets(self) -> tuple[PresetSettings, ...]:
-        return _settings(self._catalog)
+        return self._catalog.settings()
 
     def _preset(self, name: str) -> Preset:
-        target = self._catalog.get(name)
+        target = self._catalog.presets.get(name)
         if target is None:
             raise LookupError("Unknown preset")
         return target
@@ -100,10 +107,10 @@ class Manager:
         changes = ()
         if isinstance(issued, InstanceSettings) or issued.source is None:
             drift = Drift.UNMANAGED
-        elif issued.source not in self._catalog:
+        elif issued.source not in self._catalog.presets:
             drift = Drift.SOURCE_MISSING
         else:
-            current = PresetSettings.resolve(issued.source, self._catalog[issued.source])
+            current = PresetSettings.resolve(issued.source, self._catalog.presets[issued.source])
             changes = tuple(
                 Change(f.name, getattr(issued, f.name), getattr(current, f.name))
                 for f in fields(issued)

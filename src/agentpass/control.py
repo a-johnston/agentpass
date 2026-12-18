@@ -8,6 +8,7 @@ from pathlib import Path
 import aiohttp
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from .configuration import BridgeEdit, Configuration, PresetEdit
 from .manager import BridgeCheck, Capacity, Inspection, Issued, PresetSettings
 
 
@@ -28,6 +29,14 @@ class FromInstance(Parameters):
     labels: dict[str, str] | None = None
 
 
+class SaveBridge(Parameters):
+    edit: BridgeEdit
+
+
+class SavePreset(Parameters):
+    edit: PresetEdit
+
+
 class Record(Parameters):
     record_id: str
 
@@ -44,6 +53,9 @@ STATUS = Operation("/v1/status", Parameters, TypeAdapter(Capacity))
 PRESETS = Operation("/v1/presets", Parameters, TypeAdapter(tuple[PresetSettings, ...]))
 VALIDATE = Operation("/v1/validate", Parameters, PRESETS.reply)
 RELOAD = Operation("/v1/reload", Parameters, TypeAdapter(type(None)))
+CONFIGURATION = Operation("/v1/configuration", Parameters, TypeAdapter(Configuration))
+SAVE_BRIDGE = Operation("/v1/save-bridge", SaveBridge, TypeAdapter(type(None)))
+SAVE_PRESET = Operation("/v1/save-preset", SavePreset, TypeAdapter(type(None)))
 CHECK = Operation("/v1/check-bridge", FromPreset, TypeAdapter(BridgeCheck))
 ISSUE = Operation("/v1/issue", FromPreset, TypeAdapter(Issued))
 ISSUE_INSTANCE = Operation("/v1/issue-instance", FromInstance, ISSUE.reply)
@@ -101,6 +113,19 @@ class Client:
 
     async def reload(self) -> None:
         await self._call(RELOAD)
+
+    async def configuration(self) -> Configuration:
+        return await self._call(CONFIGURATION)
+
+    async def save(self, edit: BridgeEdit | PresetEdit) -> None:
+        if isinstance(edit, BridgeEdit):
+            # SecretStr stays masked everywhere except this one outgoing request.
+            payload = edit.model_dump(exclude={"key"})
+            if edit.key is not None:
+                payload["key"] = edit.key.get_secret_value()
+            await self._call(SAVE_BRIDGE, edit=payload)
+        else:
+            await self._call(SAVE_PRESET, edit=edit.model_dump())
 
     async def check_bridge(self, name: str) -> BridgeCheck:
         return await self._call(CHECK, name=name)

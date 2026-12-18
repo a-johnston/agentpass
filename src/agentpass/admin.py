@@ -15,6 +15,7 @@ def main(argv=None):
     for command, operation, help_text, argument in (
         ("status", client.capacity, "Show active sessions and provisioning limits", None),
         ("presets", client.presets, "List accepted presets", None),
+        ("configuration", client.configuration, "Show accepted presets and named bridges", None),
         ("validate", client.validate, "Preview the on-disk configuration without applying it", None),
         ("reload", client.reload, "Validate and apply settings for future invitations", None),
         ("check-bridge", client.check_bridge, "Check a preset against its bridge catalog", "name"),

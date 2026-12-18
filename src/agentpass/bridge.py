@@ -30,6 +30,10 @@ def _key(path):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("Bridge key must be a private regular file owned by you (chmod 600)")
         data = source.read(4099).removesuffix(b"\n").removesuffix(b"\r")
+    return validate_key(data)
+
+
+def validate_key(data: bytes) -> str:
     if not 1 <= len(data) <= 4096 or any(byte < 33 or byte > 126 for byte in data):
         raise ValueError("Expected a single nonempty ASCII bearer token in the bridge key file")
     return data.decode("ascii")

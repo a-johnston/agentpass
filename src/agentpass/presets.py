@@ -89,11 +89,7 @@ def _read(path):
         return tomllib.load(source)
 
 
-def _endpoints(directory, selected=None):
-    try:
-        entries = _read(directory / "bridges.toml")
-    except FileNotFoundError:
-        return {}
+def _endpoints(entries, directory, selected=None):
     endpoints = {}
     for name, entry in entries.items():
         if selected is not None and name != selected:
@@ -111,15 +107,21 @@ def load(name, path=None, *, extra=None) -> Preset:
     if not isinstance(entry, dict):
         raise ValueError(f"No preset [{name}] in {path}")
     bridge = entry.get("bridge")
-    endpoints = _endpoints(path.parent, bridge) if isinstance(bridge, str) else {}
+    endpoints = {}
+    if isinstance(bridge, str):
+        try:
+            connections = _read(path.parent / "bridges.toml")
+        except FileNotFoundError:
+            connections = {}
+        endpoints = _endpoints(connections, path.parent, bridge)
     return _resolve(name, entry, path.parent, endpoints, extra)
 
 
-def load_all(path) -> dict[str, Preset]:
+def resolve_all(directory, entries, bridges) -> tuple[dict[str, Preset], dict[str, Endpoint]]:
     """Resolve the complete candidate before the manager can publish any of it."""
-    directory = path.parent
-    endpoints = _endpoints(directory)
-    return {name: _resolve(name, entry, directory, endpoints) for name, entry in _read(path).items()}
+    endpoints = _endpoints(bridges, directory)
+    targets = {name: _resolve(name, entry, directory, endpoints) for name, entry in entries.items()}
+    return targets, endpoints
 
 
 def _resolve(name, entry, directory, endpoints, extra=None):
