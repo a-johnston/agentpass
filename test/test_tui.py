@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from textual.widgets import DataTable, Static
+from textual.widgets import DataTable, Input, Select, Static
 
 from agentpass import presets
 from agentpass.control import Client
@@ -42,6 +42,88 @@ async def service(tmp_path, monkeypatch):
             TestClient(TestServer(application(registry, set()))) as http,
         ):
             yield config, http
+
+
+async def test_guided_setup_through_socket(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    app, client = Console(), Client()
+    with TemporaryDirectory() as runtime:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
+        async with listen(Manager(Registry())), app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.click("#new-bridge")
+            await pilot.pause()
+            await pilot.press("p", "c", "tab")
+            app.screen.query_one("#origin", Input).value = "https://pc.example"
+            key = app.screen.query_one("#key", Input)
+            assert key.password
+            key.focus()
+            secret = "private-setup-1q2"
+            key.value = secret
+            await pilot.press("ctrl+shift+a", "ctrl+c")
+            assert key.selected_text == secret
+            assert not app.clipboard and secret not in app.export_screenshot()
+            await pilot.click("#save")
+            await pilot.pause()
+            assert secret not in app.export_screenshot()
+            await pilot.click("#new-preset")
+            await pilot.pause()
+            assert app.screen.query_one("#inference", Select).value == "named:pc"
+            app.screen.query_one("#name", Input).value = "lab"
+            app.screen.query_one("#model", Input).value = "my-model"
+            app.screen.query_one("#hosts", Input).value = "docs.example.com, github.com"
+            app.screen.query_one("#deny", Input).value = "192.0.2.0/24"
+            await pilot.click("#retain")
+            await pilot.press("down", "enter")
+            await pilot.click("#save")
+            await pilot.pause()
+            assert app.view == "presets" and app.selection().source == "lab"
+            [preset] = await client.presets()
+            assert preset.bridge == "pc" and preset.model == "my-model"
+            assert preset.retain_files and not preset.allow_root
+            assert preset.hosts == ("docs.example.com", "github.com")
+            assert preset.deny_ipv4 == ("192.0.2.0/24",)
+            assert presets.load("lab").model.grant.key == secret
+            await pilot.click("#setup")
+            await pilot.pause()
+            await pilot.click("#entry")
+            await pilot.press("down", "enter")
+            await pilot.click("#edit")
+            await pilot.pause()
+            assert app.screen.query_one("#key", Input).value == ""
+            app.screen.query_one("#origin", Input).value = "https://other.example"
+            await pilot.click("#save")
+            await pilot.pause()
+            assert "new key" in str(app.screen.query_one("#feedback", Static).content)
+            assert await client.presets() == (preset,)
+
+
+async def test_edit_existing_preset_and_reject_stale_forms(service):
+    app, client = Console(), Client()
+    issued = await client.issue("lab")
+    async with app.run_test(size=(80, 24)) as pilot:
+        for stale in (True, False):
+            await pilot.pause()
+            await pilot.click("#setup")
+            await pilot.pause()
+            await pilot.click("#edit")
+            await pilot.pause()
+            assert app.screen.query_one("#name", Input).disabled
+            assert not app.screen.query_one("#model-settings").display
+            await pilot.click("#root")
+            await pilot.press("down", "enter")
+            if stale:
+                await client.reload()
+            await pilot.click("#save")
+            await pilot.pause()
+            if stale:
+                assert "changed" in str(app.screen.query_one("#feedback", Static).content)
+                assert not (await client.presets())[0].allow_root
+                await pilot.press("escape", "escape")
+        assert (await client.presets())[0].allow_root
+        record = await client.inspect(issued.id)
+        assert not record.settings.allow_root and record.changes[0].field == "allow_root"
 
 
 async def test_issue_inspect_reload_and_revoke(service):

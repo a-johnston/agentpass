@@ -20,7 +20,7 @@ The goal is to configure a runner once, then issue invitations, inspect workspac
 
    Before persisting invitations across restarts, settle credential rotation and revocation, record retention and how to verify ownership after a crash. Retaining an inspectable snapshot does not require archiving old bearer keys or transcripts.
 
-4. **Build Textual administration.** The [terminal dashboard](service.md#terminal-dashboard) supports invitation creation, drift inspection, targeted cleanup and bridge diagnostics. Use the same screens for guided setup and later configuration edits.
+4. **Build Textual administration (implemented).** The [terminal dashboard](service.md#terminal-dashboard) supports guided setup, configuration edits, invitation creation, drift inspection, targeted cleanup and bridge diagnostics.
 5. **Integrate Proxmox.** Offer setup inside the VM as `agentpass`, not in host-side cloud-init data. Verify console and SSH paths, unattended provisioning, boot behaviour and recovery on a real node. Keep application secrets off the Proxmox command line and out of snippets.
 6. **Add private web administration.** Use the same manager operations over the local socket. Configure a separate admin password during setup and require HTTPS for remote access. Verify authentication, request forgery protection, session expiry and that no recipient credential or public proxy route grants administrative access.
 

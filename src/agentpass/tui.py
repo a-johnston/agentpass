@@ -8,6 +8,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Label, Static, Tab, Tabs
 
 from .control import Client, ControlError, Inspection, Issued, PresetSettings
+from .forms import PresetForm, Setup
 
 
 class Dialog(ModalScreen[bool]):
@@ -149,6 +150,7 @@ class Console(App):
         self.client = Client()
         self.items = ()
         self.view = ""
+        self.first_view = True
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="banner"):
@@ -164,11 +166,45 @@ class Console(App):
             yield Button("Issue invitation", id="issue", variant="primary")
             yield Button("Revoke", id="retire", variant="error")
             yield Button("Check bridge", id="check")
+            yield Button("Setup", id="setup")
             yield Button("Reload config", id="reload")
         yield Footer()
 
     def on_mount(self):
         self.set_interval(3, self.action_refresh_data)
+
+    @on(Button.Pressed, "#setup")
+    def open_setup(self):
+        self.setup()
+
+    @work(group="setup", exclusive=True)
+    async def setup(self, first_run=False):
+        while True:
+            try:
+                config = await self.client.configuration()
+            except ControlError as exc:
+                if not first_run:
+                    self.notify(str(exc), severity="error")
+                return
+            if first_run and (config.presets or isinstance(self.screen, ModalScreen)):
+                return
+            first_run = False
+            editor = await self.push_screen_wait(Setup(config, self.client))
+            if editor is None:
+                break
+            saved = await self.push_screen_wait(editor)
+            if saved and isinstance(editor, PresetForm):
+                self.action_view("presets")
+                await self.action_refresh_data()
+                for row, preset in enumerate(self.items):
+                    if isinstance(preset, PresetSettings) and preset.source == saved:
+                        self.query_one(DataTable).move_cursor(row=row, animate=False)
+                        break
+                self.notify("Preset saved")
+                return
+            if saved:
+                self.notify("Bridge saved")
+        await self.action_refresh_data()
 
     def action_view(self, view: str):
         self.query_one(Tabs).active = view
@@ -205,6 +241,9 @@ class Console(App):
             self.items = items
             return
         self.render_rows(view, items)
+        if self.first_view:
+            self.first_view = False
+            self.setup(first_run=True)
 
     def render_rows(self, view, items):
         table = self.query_one(DataTable)
@@ -244,7 +283,7 @@ class Console(App):
             {
                 "sessions": "No sessions yet. Issue an invitation from Presets to get started.",
                 "invitations": "No pending invitations. Select a preset to issue one.",
-                "presets": "No presets configured.",
+                "presets": "No presets configured. Choose Setup to create one.",
             }[view]
         )
         self.query_one("#inspect", Button).disabled = not items
@@ -332,7 +371,11 @@ class Console(App):
             "unavailable": "The bridge did not serve the model catalog.",
             "invalid": "The catalog was malformed or too large.",
         }[result.status]
-        self.push_screen(Dialog("Bridge check", f"{result.origin}\nModel: {result.model}\n\n{message}"))
+        if isinstance(self.screen, ModalScreen):
+            # Don't steal keyboard focus from a form while the operator is entering a key.
+            self.notify(message, title="Bridge check")
+        else:
+            self.push_screen(Dialog("Bridge check", f"{result.origin}\nModel: {result.model}\n\n{message}"))
 
     @on(Button.Pressed, "#reload")
     def reload_catalog(self):

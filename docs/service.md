@@ -10,7 +10,7 @@ Follow the [build instructions](../README.md#try-the-browser-without-devbox-or-a
 uv run --locked agentpassd --config dev/presets.toml
 ```
 
-The demo presets use scripted inference with real Pi guests. In a second terminal, from the same checkout:
+The demo presets use scripted inference with real Pi guests. **Setup writes to the selected files**, so omit `--config dev/presets.toml` to [set up your own catalog](#set-up-workspaces) instead of editing the checkout. In a second terminal, from the same checkout:
 
 ```sh
 uv run --locked agentpassctl status
@@ -31,6 +31,18 @@ Run `uv run --locked agentpass-tui` as the service user. It can run in another t
 To share a workspace, select a preset and choose **Issue key**. Copy it before closing the dialog. **Copy key** requests clipboard access from your terminal, which isn't supported everywhere. Use the operator ID to identify the invitation later. Confirm **Revoke** or **Terminate** only after checking the ID: even workspaces from the same preset are independent.
 
 The dashboard refreshes automatically. **R** refreshes the display; **Reload config** re-reads the server's files. **Q** closes the dashboard without stopping the service or any sessions.
+
+### Set up workspaces
+
+Start `agentpassd` without `--config` to use `$XDG_CONFIG_HOME/agentpass` (normally `~/.config/agentpass`). A missing default `presets.toml` starts an empty catalog. A missing explicit file or invalid configuration is a startup error. **Setup** opens automatically if there are no presets. Reopen it any time to create or edit a preset or named bridge.
+
+1. For [desktop inference](../README.md#use-a-desktop-bridge), choose **New bridge**. Enter a local name, the launcher origin without `/v1` and its API key. **Save** the bridge. Skip this step for scripted inference.
+2. Choose **New preset**, enter a name and choose a bridge or the scripted demo. For a bridge, enter the exact launcher model ID. The title and model label are public. Leave HTTPS hosts blank to stay offline. For [restricted access](../README.md#allow-selected-https-destinations), separate exact lowercase hosts and any denied IPv4 ranges with commas. Review root access and file retention before saving.
+3. **Save** selects the preset. Inspect it and optionally **Check bridge** before issuing a key. Use `agentpassctl configuration` to see accepted settings, including unused bridges.
+
+Each save validates the entire catalog and replaces one TOML file. Like reload, it only affects future invitations. If another operator saved or reloaded, reopen the form. Don't race a save with a manual edit. For renames, deletion or unusual TOML layouts, edit locally and reload. You can keep an existing inline bridge when editing a preset or switch to a named one.
+
+**Bridge keys are write-only.** Leave the masked field blank to keep a key at the same origin. Changing the origin requires entering a key. New keys go into separate mode 0600 files under `$XDG_DATA_HOME/agentpass/keys` (normally `~/.local/share/agentpass/keys`); TOML stores the path, not the value. Protect the directory and its backups. Old or interrupted writes can leave unused keys. Check all references before removing files, and revoke obsolete keys upstream. Saving never edits or deletes an existing key file.
 
 ## Manage sessions
 
@@ -55,12 +67,11 @@ The [example unit](../deploy/agentpass.service) expects the built checkout at `~
 ```sh
 cd ~/agentpass
 install -d -m 700 ~/.config/agentpass ~/.config/systemd/user
-# For a new installation only; don't overwrite existing settings.
-test -e ~/.config/agentpass/presets.toml || install -m 600 dev/presets.toml ~/.config/agentpass/presets.toml
 install -m 644 deploy/agentpass.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now agentpass.service
 .venv/bin/agentpassctl status
+.venv/bin/agentpass-tui
 ```
 
 If the service is unavailable, check `journalctl --user -u agentpass.service`. For startup without login, an administrator must enable lingering for this dedicated account. The [Proxmox installer](proxmox.md) enables lingering but doesn't install or start this unit. To stop it and disable startup, run `systemctl --user disable --now agentpass.service`.

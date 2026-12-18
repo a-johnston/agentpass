@@ -65,3 +65,16 @@ ModalScreen {
     text-align: center;
 }
 .muted { color: $text-muted; }
+#existing { height: 3; margin-top: 1; }
+#existing Select, .field Select, .field Input { width: 1fr; }
+#setup-menu .actions { align-horizontal: center; }
+.editor { height: 94%; padding: 0 2; }
+.editor VerticalScroll { height: 1fr; max-height: 100%; }
+.editor .actions { margin-top: 0; }
+.field { height: 2; }
+.field Label { width: 20; }
+PresetForm .field { height: 1; }
+#model-settings { height: auto; margin-bottom: 1; }
+#permissions { margin-top: 1; }
+#feedback { color: $text-muted; margin-top: 1; }
+#feedback.error { color: $error; }
