@@ -6,6 +6,7 @@ set -euo pipefail
 usage() {
     echo 'Agentpass — Proxmox VE VM installer'
     echo 'Usage: bash deploy/proxmox.sh [OPTIONS]'
+    echo 'Starts a loopback-only service inside the VM. Run agentpass-tui there to set up workspaces.'
     echo
     echo 'Choose console password or SSH access interactively, or select one with:'
     echo '  --password             Prompt for a console-only password during setup'
@@ -93,6 +94,13 @@ packages:
   - uidmap
   - xz-utils
 write_files:
+  - path: /etc/motd.d/50-agentpass
+    permissions: '0644'
+    content: |
+      Agentpass runner — log in as agentpass, not root.
+      First boot: cloud-init status --wait
+      Setup and administration: ~/.local/bin/agentpass-tui
+      Service status: ~/.local/bin/agentpassctl status
   - path: /usr/local/bin/agentpass-bootstrap
     permissions: '0755'
     content: |
@@ -107,9 +115,35 @@ CLOUD
       node_release=v24.24.0
       node_sha=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
       export PATH="$HOME/.local/bin:$PATH"
-      export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+      export XDG_RUNTIME_DIR="/run/user/$EUID"
       export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
       [[ $EUID != 0 ]] || { echo 'Run this as agentpass, not root.' >&2; exit 1; }
+
+      service_error() {
+          echo 'Agentpass not ready. Check: journalctl --user -u agentpass.service' >&2
+          exit 1
+      }
+
+      wait_for_service() {
+          # Type=exec only waits for execve, not the private socket or the bundled page.
+          local deadline=$((SECONDS + 30))
+          until timeout 5 "$HOME/.local/bin/agentpassctl" status >/dev/null 2>&1 &&
+              curl --noproxy '*' -fs --max-time 3 http://127.0.0.1:8092/ >/dev/null &&
+              systemctl --user is-active --quiet agentpass.service; do
+              if ((SECONDS >= deadline)) || systemctl --user is-failed --quiet agentpass.service; then
+                  service_error
+              fi
+              sleep 1
+          done
+          echo 'Agentpass ready. Run ~/.local/bin/agentpass-tui as agentpass to set up workspaces.'
+      }
+
+      # A failed bus connection isn't evidence that the checkout is idle and safe to rebuild.
+      state=$(systemctl --user show --property=ActiveState --value agentpass.service) || service_error
+      if [[ $state != inactive && $state != failed ]]; then
+          wait_for_service
+          exit 0
+      fi
 
       work=$(mktemp -d "$HOME/.agentpass-bootstrap.XXXXXX")
       trap 'rm -rf -- "$work"' EXIT
@@ -144,7 +178,12 @@ CLOUD
       checkout agentpass "$agentpass_ref"
       cd "$HOME/agentpass"
       uv sync --locked --no-dev --python /usr/bin/python3
-      npm ci
+      if [[ ! -f deploy/agentpass.service || ! -x .venv/bin/agentpass-tui ||
+            ! -x .venv/bin/agentpassctl || ! -x .venv/bin/agentpassd ]]; then
+          echo 'Missing Agentpass service or dashboard. Check the published --agentpass-ref.' >&2
+          exit 1
+      fi
+      npm ci --ignore-scripts
       npm run build
       engine=$(podman info --format '{{.Host.Security.Rootless}} {{.Host.CgroupManager}}')
       if [[ $engine != 'true systemd' ]]; then
@@ -152,7 +191,9 @@ CLOUD
           exit 1
       fi
       devbox ls --json
-      uv run --no-sync agentpass --help
+      ln -sfn "$PWD/.venv/bin/agentpassctl" "$PWD/.venv/bin/agentpass-tui" "$HOME/.local/bin/"
+      systemctl --user enable --now "$PWD/deploy/agentpass.service" || service_error
+      wait_for_service
 runcmd:
   - |
     set -eu
@@ -261,6 +302,7 @@ main() (
 
     step "Agentpass VM $vmid (Debian 13): $cores cores, $memory MiB RAM, $disk GiB disk on $storage"
     printf 'Network: %s (DHCP) | Cloud-init: %s | Agentpass: %s\n' "$bridge" "$vendor" "$ref"
+    printf 'Guest service: starts at VM boot on 127.0.0.1:8092. Proxmox VM autostart stays off.\n'
     if [[ $auth == password ]]; then
         printf 'Login: console password (set once the VM boots)\n'
     elif [[ -n $key_dir ]]; then
@@ -308,14 +350,17 @@ main() (
         set_console_password "$vmid"
     fi
 
-    step "VM $vmid started. In the VM, run: cloud-init status --wait"
+    step "VM $vmid started. Guest installation continues on first boot."
     if [[ $auth == password ]]; then
         printf 'Open the Proxmox VM console (or run qm terminal %s) and log in as agentpass.\n' "$vmid"
     else
         printf 'Find the VM IP with: qm guest cmd %s network-get-interfaces\n' "$vmid"
         printf 'Log in with SSH as agentpass.\n'
     fi
-    printf 'Agentpass is not started and no service is exposed. See docs/proxmox.md for the local smoke and bridge setup.\n'
+    printf '%s\n' 'Inside the VM, wait for installation: cloud-init status --wait' \
+        'Check the service: ~/.local/bin/agentpassctl status' \
+        'Set up workspaces: ~/.local/bin/agentpass-tui' \
+        'See docs/proxmox.md for browser access and recovery.'
 )
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

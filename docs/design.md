@@ -75,7 +75,7 @@ Drift is advisory. For example, disabling guest sudo exposes `allow_root: true â
 
 **Today:** managed Pi uses `devbox new --network none` with either a scripted model on the launcher host or an authenticated `llm-launcher --bridge` origin. Guest loopback serves the model adapter and, only with `network = "proxy"`, a separate CONNECT adapter. The CLI and development shortcut use the same on-demand provisioning path. Neither the container nor its inference pipe exists before redemption. The operator-supplied `--instance` path neither provisions an instance nor changes its network. Devbox's `default` network is not a restricted internet profile.
 
-**Single-VM deployment:** the [Proxmox installer](proxmox.md) puts foreground Agentpass and rootless Devbox in one dedicated VM and leaves inference external.
+**Single-VM deployment:** the [Proxmox installer](proxmox.md) puts the Agentpass user service and rootless Devbox in one dedicated VM. The lingering `agentpass` account starts the daemon at guest boot without an interactive login. Cloud-init provisions the runner, not application credentials or invitations. The operator runs setup in the VM; desktop inference stays external.
 
 **Proposed split deployment:** keep model access independent of internet access. Run foreground Agentpass in a trusted LXC, and Devbox with rootless Podman in a disposable runner VM. Start with one active invitation per runner. Guest root is not a separate kernel boundary. Agentpass initiates the authenticated runner connection; do not expose the runner's management interface to the guest.
 

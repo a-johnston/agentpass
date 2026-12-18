@@ -62,6 +62,8 @@ Edit [presets and bridges](../README.md#share-a-bridge-between-presets) locally.
 
 ## systemd user service
 
+The [Proxmox installer](proxmox.md#first-login) enables lingering and links the checked-out unit automatically. Skip the manual install below on that VM.
+
 The [example unit](../deploy/agentpass.service) expects the built checkout at `~/agentpass`, `devbox` in `~/.local/bin` or on the system path, and the default config at `~/.config/agentpass/presets.toml`. Adjust the paths in your copy if needed. Stop the foreground daemon first. As the service user:
 
 ```sh
@@ -74,7 +76,17 @@ systemctl --user enable --now agentpass.service
 .venv/bin/agentpass-tui
 ```
 
-If the service is unavailable, check `journalctl --user -u agentpass.service`. For startup without login, an administrator must enable lingering for this dedicated account. The [Proxmox installer](proxmox.md) enables lingering but doesn't install or start this unit. To stop it and disable startup, run `systemctl --user disable --now agentpass.service`.
+If the service is unavailable, check `journalctl --user -u agentpass.service`. For startup without login, an administrator must enable lingering for this dedicated account. To stop it and disable startup, run `systemctl --user disable --now agentpass.service`.
+
+For [sharing through a static site](../README.md#share-through-a-static-site), configure the HTTPS proxy separately and use `systemctl --user edit agentpass.service` to set the trusted frontend origin. Replace the example origin and keep any custom port or capacity arguments on the new command line:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=%h/agentpass/.venv/bin/agentpassd --cors-origin https://you.github.io
+```
+
+Run `systemctl --user restart agentpass.service` **before issuing invitations**. A restart ends existing access.
 
 ## Shutdown and recovery
 
