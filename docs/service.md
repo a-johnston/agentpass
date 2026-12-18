@@ -24,6 +24,14 @@ Keep the last command's output private. It returns a non-secret `id` and a one-t
 - `--max-sessions` (default 4) includes guests starting or shutting down. `--max-provisioning` (default 1) limits simultaneous managed workspace creation. At capacity, recipients can retry the same invitation. Choose limits for your runner; these aren't CPU, memory or model quotas.
 - `issue-instance ID` shares an existing Devbox instead of creating a guest. It still uses a session slot and does **not** isolate its files or remove it on shutdown.
 
+## Terminal dashboard
+
+Run `uv run --locked agentpass-tui` as the service user. It can run in another terminal or over SSH. Use **1** for sessions, **2** for pending invitations and **3** for presets. Select rows with the arrow keys. **Enter** shows settings, including any differences between issued and current values. Use **Tab** and **Enter** or the mouse for buttons. **Esc** closes a dialog without confirming a change.
+
+To share a workspace, select a preset and choose **Issue key**. Copy it before closing the dialog. **Copy key** requests clipboard access from your terminal, which isn't supported everywhere. Use the operator ID to identify the invitation later. Confirm **Revoke** or **Terminate** only after checking the ID: even workspaces from the same preset are independent.
+
+The dashboard refreshes automatically. **R** refreshes the display; **Reload config** re-reads the server's files. **Q** closes the dashboard without stopping the service or any sessions.
+
 ## Manage sessions
 
 Use `agentpassctl` from the checkout's virtual environment (or prefix the commands with `uv run --locked`). Commands with results print JSON. Use the operator ID, not the invitation token, session key or Devbox name:

@@ -1,0 +1,67 @@
+Screen {
+    background: $surface;
+}
+#banner {
+    height: 3;
+    padding: 0 2;
+    align-vertical: middle;
+    background: $primary-background;
+}
+#brand, .heading {
+    color: $accent;
+    text-style: bold;
+}
+#status {
+    width: 1fr;
+    text-align: right;
+}
+Tabs { padding: 0 1; }
+DataTable {
+    height: 1fr;
+    margin: 1 2;
+    scrollbar-size: 1 1;
+}
+#empty {
+    height: 1fr;
+    padding: 1 3;
+    content-align: center middle;
+    color: $text-muted;
+}
+.actions {
+    height: 3;
+    padding: 0 1;
+    margin-bottom: 1;
+    align-horizontal: center;
+}
+Button { margin: 0 1; min-width: 12; width: auto; padding: 0 1; }
+ModalScreen {
+    align: center middle;
+    background: $background 75%;
+}
+.dialog {
+    width: 72;
+    max-width: 96%;
+    height: auto;
+    max-height: 94%;
+    padding: 1 2;
+    border: round $primary;
+    background: $panel;
+}
+.dialog VerticalScroll {
+    height: auto;
+    max-height: 55vh;
+    scrollbar-size: 1 1;
+}
+.dialog .actions {
+    margin: 1 0 0 0;
+    align-horizontal: right;
+}
+.heading { margin-bottom: 1; }
+#token {
+    background: $boost;
+    text-style: bold;
+    padding: 1;
+    margin-bottom: 1;
+    text-align: center;
+}
+.muted { color: $text-muted; }
